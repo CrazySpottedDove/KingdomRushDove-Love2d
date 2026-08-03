@@ -58,6 +58,13 @@ bool mkdir(const char *path);
 
 bool createStorageDirectories();
 
+/**
+ * Gets the public, user-visible save storage directory on shared storage,
+ * e.g. /storage/emulated/0/KingdomRushDove. Requires MANAGE_EXTERNAL_STORAGE
+ * (Android 11+) or WRITE_EXTERNAL_STORAGE (Android 10 and below) to be usable.
+ **/
+std::string getSaveStoragePath();
+
 void fixupPermissionSingleFile(const std::string &savedir, const std::string &path, int mode = 0666);
 
 void fixupExternalStoragePermission(const std::string &savedir, const std::string &path);

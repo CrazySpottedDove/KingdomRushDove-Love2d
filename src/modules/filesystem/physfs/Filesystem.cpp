@@ -677,11 +677,13 @@ std::string Filesystem::getFullCommonPath(CommonPath path)
 
 #elif defined(LOVE_ANDROID)
 
-	std::string storagepath;
-    if (isAndroidSaveExternal())
-        storagepath = SDL_GetAndroidExternalStoragePath();
-    else
-        storagepath = SDL_GetAndroidInternalStoragePath();
+	// Store saves in a public, user-visible directory on shared storage
+	// (/sdcard/KingdomRushDove/...) so players can back up and edit their
+	// save files without root access.
+	std::string storagepath = love::android::getSaveStoragePath();
+
+	if (storagepath.empty())
+		storagepath = SDL_GetAndroidInternalStoragePath();
 
 	switch (path)
 	{
@@ -864,14 +866,13 @@ bool Filesystem::createDirectory(const char *dir)
 		return false;
 
 #ifdef LOVE_ANDROID
-	// In Android with t.externalstorage = true, make sure the directory
-    // created in the save directory has permissions of ugo+rwx (0777) so that
-    // it's accessible through MTP.
-	if (isAndroidSaveExternal())
-		love::android::fixupExternalStoragePermission(
-			getFullCommonPath(CommonPath::COMMONPATH_APP_SAVEDIR),
-			dir
-		);
+	// Saves live on shared storage (/sdcard/KingdomRushDove/), make sure the
+	// directory created in the save directory has permissions of ugo+rwx (0777)
+	// so that it's accessible through MTP and file managers.
+	love::android::fixupExternalStoragePermission(
+		getFullCommonPath(CommonPath::COMMONPATH_APP_SAVEDIR),
+		dir
+	);
 #endif
 	return true;
 }

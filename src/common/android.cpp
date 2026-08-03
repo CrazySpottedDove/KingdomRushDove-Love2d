@@ -73,6 +73,51 @@ bool getImmersive()
 	return immersiveActive;
 }
 
+std::string getSaveStoragePath()
+{
+	JNIEnv *env = (JNIEnv*) SDL_GetAndroidJNIEnv();
+	if (env == nullptr)
+		return "";
+
+	jclass envClass = env->FindClass("android/os/Environment");
+	if (envClass == nullptr)
+		return "";
+
+	static jmethodID getExternalStorageDirectory = env->GetStaticMethodID(envClass, "getExternalStorageDirectory", "()Ljava/io/File;");
+	jobject fileObj = env->CallStaticObjectMethod(envClass, getExternalStorageDirectory);
+	if (fileObj == nullptr)
+	{
+		env->DeleteLocalRef(envClass);
+		return "";
+	}
+
+	jclass fileClass = env->GetObjectClass(fileObj);
+	jmethodID getCanonicalPath = env->GetMethodID(fileClass, "getCanonicalPath", "()Ljava/lang/String;");
+	jstring path = (jstring) env->CallObjectMethod(fileObj, getCanonicalPath);
+
+	if (env->ExceptionCheck())
+		env->ExceptionClear();
+
+	std::string result;
+
+	if (path != nullptr)
+	{
+		const char *pathStr = env->GetStringUTFChars(path, nullptr);
+
+		if (pathStr != nullptr)
+			result = pathStr;
+
+		env->ReleaseStringUTFChars(path, pathStr);
+	}
+
+	env->DeleteLocalRef(path);
+	env->DeleteLocalRef(fileObj);
+	env->DeleteLocalRef(fileClass);
+	env->DeleteLocalRef(envClass);
+
+	return result + "/KingdomRushDove";
+}
+
 double getScreenScale()
 {
 	static double result = -1.;
