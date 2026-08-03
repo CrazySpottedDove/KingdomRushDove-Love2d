@@ -23,7 +23,6 @@
 #include "common/int.h"
 #include "filesystem/Filesystem.h"
 #include "keyboard/sdl/Keyboard.h"
-#include "joystick/JoystickModule.h"
 #include "touch/sdl/Touch.h"
 #include "graphics/Graphics.h"
 #include "window/Window.h"
@@ -35,7 +34,6 @@
 
 #include <cmath>
 
-#include "joystick/sdl/Joystick.h"
 #include "window/sdl/Window.h"
 
 namespace love
@@ -440,18 +438,6 @@ Message *Event::convert(const SDL_Event &e)
 			txt = "touchmoved";
 		msg = new Message(txt, vargs);
 		break;
-	case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
-	case SDL_EVENT_JOYSTICK_BUTTON_UP:
-	case SDL_EVENT_JOYSTICK_AXIS_MOTION:
-	case SDL_EVENT_JOYSTICK_HAT_MOTION:
-	case SDL_EVENT_JOYSTICK_ADDED:
-	case SDL_EVENT_JOYSTICK_REMOVED:
-	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-	case SDL_EVENT_GAMEPAD_BUTTON_UP:
-	case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-	case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
-		msg = convertJoystickEvent(e);
-		break;
 	case SDL_EVENT_WINDOW_FOCUS_GAINED:
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
 	case SDL_EVENT_WINDOW_MOUSE_ENTER:
@@ -615,151 +601,6 @@ Message *Event::convert(const SDL_Event &e)
 	return msg;
 }
 
-Message *Event::convertJoystickEvent(const SDL_Event &e) const
-{
-	auto joymodule = Module::getInstance<joystick::JoystickModule>(Module::M_JOYSTICK);
-	if (!joymodule)
-		return nullptr;
-
-	Message *msg = nullptr;
-
-	std::vector<Variant> vargs;
-	vargs.reserve(4);
-
-	love::Type *joysticktype = &love::joystick::Joystick::type;
-	love::joystick::Joystick *stick = nullptr;
-	love::joystick::Joystick::Hat hat;
-	love::joystick::Joystick::GamepadButton padbutton;
-	love::joystick::Joystick::GamepadAxis padaxis;
-	const char *txt;
-
-	switch (e.type)
-	{
-	case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
-	case SDL_EVENT_JOYSTICK_BUTTON_UP:
-		stick = joymodule->getJoystickFromID(e.jbutton.which);
-		if (!stick)
-			break;
-
-		vargs.emplace_back(joysticktype, stick);
-		vargs.emplace_back((double)(e.jbutton.button+1));
-		msg = new Message((e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) ?
-						  "joystickpressed" : "joystickreleased",
-						  vargs);
-		break;
-	case SDL_EVENT_JOYSTICK_AXIS_MOTION:
-		{
-			stick = joymodule->getJoystickFromID(e.jaxis.which);
-			if (!stick)
-				break;
-
-			vargs.emplace_back(joysticktype, stick);
-			vargs.emplace_back((double)(e.jaxis.axis+1));
-			float value = joystick::Joystick::clampval(e.jaxis.value / 32768.0f);
-			vargs.emplace_back((double) value);
-			msg = new Message("joystickaxis", vargs);
-		}
-		break;
-	case SDL_EVENT_JOYSTICK_HAT_MOTION:
-		if (!joystick::sdl::Joystick::getConstant(e.jhat.value, hat) || !joystick::Joystick::getConstant(hat, txt))
-			break;
-
-		stick = joymodule->getJoystickFromID(e.jhat.which);
-		if (!stick)
-			break;
-
-		vargs.emplace_back(joysticktype, stick);
-		vargs.emplace_back((double)(e.jhat.hat+1));
-		vargs.emplace_back(txt, strlen(txt));
-		msg = new Message("joystickhat", vargs);
-		break;
-	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-	case SDL_EVENT_GAMEPAD_BUTTON_UP:
-		{
-			const auto &b = e.gbutton;
-			if (!joystick::sdl::Joystick::getConstant((SDL_GamepadButton) b.button, padbutton))
-				break;
-
-			if (!joystick::Joystick::getConstant(padbutton, txt))
-				break;
-
-			stick = joymodule->getJoystickFromID(b.which);
-			if (!stick)
-				break;
-
-			vargs.emplace_back(joysticktype, stick);
-			vargs.emplace_back(txt, strlen(txt));
-			msg = new Message(e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ?
-							  "gamepadpressed" : "gamepadreleased", vargs);
-		}
-		break;
-	case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-		if (joystick::sdl::Joystick::getConstant((SDL_GamepadAxis) e.gaxis.axis, padaxis))
-		{
-			if (!joystick::Joystick::getConstant(padaxis, txt))
-				break;
-
-			const auto &a = e.gaxis;
-			stick = joymodule->getJoystickFromID(a.which);
-			if (!stick)
-				break;
-
-			vargs.emplace_back(joysticktype, stick);
-			vargs.emplace_back(txt, strlen(txt));
-			float value = joystick::Joystick::clampval(a.value / 32768.0f);
-			vargs.emplace_back((double) value);
-			msg = new Message("gamepadaxis", vargs);
-		}
-		break;
-	case SDL_EVENT_JOYSTICK_ADDED:
-		// jdevice.which is the joystick device index.
-		stick = joymodule->addJoystick(e.jdevice.which);
-		if (stick)
-		{
-			vargs.emplace_back(joysticktype, stick);
-			msg = new Message("joystickadded", vargs);
-		}
-		break;
-	case SDL_EVENT_JOYSTICK_REMOVED:
-		// jdevice.which is the joystick instance ID now.
-		stick = joymodule->getJoystickFromID(e.jdevice.which);
-		if (stick)
-		{
-			joymodule->removeJoystick(stick);
-			vargs.emplace_back(joysticktype, stick);
-			msg = new Message("joystickremoved", vargs);
-		}
-		break;
-#if defined(LOVE_ENABLE_SENSOR)
-	case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
-		{
-			const auto &sens = e.gsensor;
-			stick = joymodule->getJoystickFromID(sens.which);
-			if (stick)
-			{
-				using Sensor = love::sensor::Sensor;
-
-				const char *sensorName;
-				Sensor::SensorType sensorType = love::sensor::sdl::Sensor::convert((SDL_SensorType) sens.sensor);
-				if (!Sensor::getConstant(sensorType, sensorName))
-					sensorName = "unknown";
-
-				vargs.emplace_back(joysticktype, stick);
-				vargs.emplace_back(sensorName, strlen(sensorName));
-				vargs.emplace_back(sens.data[0]);
-				vargs.emplace_back(sens.data[1]);
-				vargs.emplace_back(sens.data[2]);
-				msg = new Message("joysticksensorupdated", vargs);
-			}
-		}
-		break;
-#endif // defined(LOVE_ENABLE_SENSOR)
-	default:
-		break;
-	}
-
-	return msg;
-}
 
 Message *Event::convertWindowEvent(const SDL_Event &e, love::window::Window *win)
 {

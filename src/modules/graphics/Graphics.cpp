@@ -29,7 +29,6 @@
 #include "SpriteBatch.h"
 #include "ParticleSystem.h"
 #include "Font.h"
-#include "Video.h"
 #include "TextBatch.h"
 #include "common/deprecation.h"
 #include "common/config.h"
@@ -331,11 +330,6 @@ Font *Graphics::newDefaultFont(int size, const font::TrueTypeRasterizer::Setting
 
 	StrongRef<font::Rasterizer> r(fontmodule->newTrueTypeRasterizer(size, settings), Acquire::NORETAIN);
 	return newFont(r.get());
-}
-
-Video *Graphics::newVideo(love::video::VideoStream *stream, float dpiscale)
-{
-	return new Video(this, stream, dpiscale);
 }
 
 love::graphics::SpriteBatch *Graphics::newSpriteBatch(Texture *texture, int size, BufferDataUsage usage)

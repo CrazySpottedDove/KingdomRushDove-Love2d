@@ -59,7 +59,6 @@ namespace graphics
 class SpriteBatch;
 class ParticleSystem;
 class TextBatch;
-class Video;
 class Buffer;
 
 typedef Optional<ColorD> OptionalColorD;
@@ -457,7 +456,6 @@ public:
 	Quad *newQuad(Quad::Viewport v, double sw, double sh);
 	Font *newFont(love::font::Rasterizer *data);
 	Font *newDefaultFont(int size, const font::TrueTypeRasterizer::Settings &settings);
-	Video *newVideo(love::video::VideoStream *stream, float dpiscale);
 
 	SpriteBatch *newSpriteBatch(Texture *texture, int size, BufferDataUsage usage);
 	ParticleSystem *newParticleSystem(Texture *texture, int size);

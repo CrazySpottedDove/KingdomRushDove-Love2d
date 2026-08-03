@@ -26,7 +26,6 @@
 #include "font/Rasterizer.h"
 #include "filesystem/Filesystem.h"
 #include "filesystem/wrap_Filesystem.h"
-#include "video/VideoStream.h"
 #include "image/wrap_Image.h"
 #include "common/Reference.h"
 #include "math/wrap_Transform.h"
@@ -2326,23 +2325,6 @@ int w_newText(lua_State *L)
 	return w_newTextBatch(L);
 }
 
-int w_newVideo(lua_State *L)
-{
-	luax_checkgraphicscreated(L);
-
-	if (!luax_istype(L, 1, love::video::VideoStream::type))
-		luax_convobj(L, 1, "video", "newVideoStream");
-
-	auto stream = luax_checktype<love::video::VideoStream>(L, 1);
-	float dpiscale = (float) luaL_optnumber(L, 2, 1.0);
-	Video *video = nullptr;
-
-	luax_catchexcept(L, [&]() { video = instance()->newVideo(stream, dpiscale); });
-
-	luax_pushtype(L, video);
-	video->release();
-	return 1;
-}
 
 int w_readbackBuffer(lua_State *L)
 {
@@ -4040,7 +4022,6 @@ static const luaL_Reg functions[] =
 	{ "newBuffer", w_newBuffer },
 	{ "newMesh", w_newMesh },
 	{ "newTextBatch", w_newTextBatch },
-	{ "_newVideo", w_newVideo },
 
 	{ "readbackBuffer", w_readbackBuffer },
 	{ "readbackBufferAsync", w_readbackBufferAsync },
@@ -4196,7 +4177,6 @@ static const lua_CFunction types[] =
 	luaopen_shader,
 	luaopen_mesh,
 	luaopen_textbatch,
-	luaopen_video,
 	0
 };
 

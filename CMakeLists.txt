@@ -588,8 +588,6 @@ add_library(love_graphics_root STATIC
 	src/modules/graphics/Texture.h
 	src/modules/graphics/vertex.cpp
 	src/modules/graphics/vertex.h
-	src/modules/graphics/Video.cpp
-	src/modules/graphics/Video.h
 	src/modules/graphics/Volatile.cpp
 	src/modules/graphics/Volatile.h
 	src/modules/graphics/wrap_Buffer.cpp
@@ -615,9 +613,6 @@ add_library(love_graphics_root STATIC
 	src/modules/graphics/wrap_Texture.h
 	src/modules/graphics/wrap_TextBatch.cpp
 	src/modules/graphics/wrap_TextBatch.h
-	src/modules/graphics/wrap_Video.cpp
-	src/modules/graphics/wrap_Video.h
-	src/modules/graphics/wrap_Video.lua
 )
 target_link_libraries(love_graphics_root PUBLIC
 	lovedep::Lua
@@ -1919,22 +1914,18 @@ set(LIBLOVE_DEPENDENCIES
 	love_font
 	love_graphics
 	love_image
-	love_joystick
 	love_keyboard
 	love_math
 	love_mouse
-	love_physics
 	love_sensor
 	love_sound
 	love_system
 	love_thread
 	love_timer
 	love_touch
-	love_video
 	love_window
 )
 set(LIBLOVE_LIBRARIES
-	love_3p_box2d
 	love_3p_ddsparse
 	love_3p_enet
 	love_3p_glad
