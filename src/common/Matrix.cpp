@@ -281,32 +281,96 @@ void Matrix4::setTransformation(float x, float y, float angle, float sx, float s
 	e[13] = y - ox * e[1] - oy * e[5];
 }
 
+// The following four operations are implemented as direct element-wise
+// updates instead of building a temporary 4x4 matrix and doing a full
+// multiply. The operand matrices (translation / rotation / scale / shear)
+// are extremely sparse, so only a handful of elements of the product differ
+// from the original. For translation the other three columns of the product
+// are identical to the original matrix's columns, for scale/rotate/shear the
+// last two columns are. This keeps the results numerically equivalent to the
+// general multiply for any matrix (not just affine 2D ones — validated
+// against a double-precision reference), while being much cheaper: no
+// temporary matrix construction, no memset, no 4x4 multiply.
+// These are hot paths: love.graphics.translate/scale/rotate call into these
+// per draw call, and love.math.newTransform's methods do too.
+
 void Matrix4::translate(float x, float y)
 {
-	Matrix4 t;
-	t.setTranslation(x, y);
-	this->operator *=(t);
+	// this = this * T, where T has the identity in columns 0-2 and
+	// (x, y, 0, 1) in column 3. Only column 3 of the product differs:
+	//   col3' = x * col0 + y * col1 + col3
+	e[12] += x * e[0] + y * e[4];
+	e[13] += x * e[1] + y * e[5];
+	e[14] += x * e[2] + y * e[6];
+	e[15] += x * e[3] + y * e[7];
 }
 
 void Matrix4::rotate(float rad)
 {
-	Matrix4 t;
-	t.setRotation(rad);
-	this->operator *=(t);
+	// this = this * R, where R is the identity except for the upper-left
+	// 2x2 block [c -s; s c]. Only columns 0 and 1 of the product differ:
+	//   col0' =  c * col0 + s * col1
+	//   col1' = -s * col0 + c * col1
+	const float c = cosf(rad), s = sinf(rad);
+
+	const float e0 = c * e[0] + s * e[4];
+	const float e1 = c * e[1] + s * e[5];
+	const float e2 = c * e[2] + s * e[6];
+	const float e3 = c * e[3] + s * e[7];
+
+	const float e4 = c * e[4] - s * e[0];
+	const float e5 = c * e[5] - s * e[1];
+	const float e6 = c * e[6] - s * e[2];
+	const float e7 = c * e[7] - s * e[3];
+
+	e[0] = e0;
+	e[1] = e1;
+	e[2] = e2;
+	e[3] = e3;
+	e[4] = e4;
+	e[5] = e5;
+	e[6] = e6;
+	e[7] = e7;
 }
 
 void Matrix4::scale(float sx, float sy)
 {
-	Matrix4 t;
-	t.setScale(sx, sy);
-	this->operator *=(t);
+	// this = this * S, where S = diag(sx, sy, 1, 1). Only columns 0 and 1
+	// of the product differ: col0' = sx * col0, col1' = sy * col1.
+	e[0] *= sx;
+	e[1] *= sx;
+	e[2] *= sx;
+	e[3] *= sx;
+	e[4] *= sy;
+	e[5] *= sy;
+	e[6] *= sy;
+	e[7] *= sy;
 }
 
 void Matrix4::shear(float kx, float ky)
 {
-	Matrix4 t;
-	t.setShear(kx,ky);
-	this->operator *=(t);
+	// this = this * SH, where SH's columns are (1, ky, 0, 0) and (kx, 1, 0, 0).
+	// Only columns 0 and 1 of the product differ:
+	//   col0' = col0 + ky * col1
+	//   col1' = kx * col0 + col1
+	const float e0 = e[0] + ky * e[4];
+	const float e1 = e[1] + ky * e[5];
+	const float e2 = e[2] + ky * e[6];
+	const float e3 = e[3] + ky * e[7];
+
+	const float e4 = kx * e[0] + e[4];
+	const float e5 = kx * e[1] + e[5];
+	const float e6 = kx * e[2] + e[6];
+	const float e7 = kx * e[3] + e[7];
+
+	e[0] = e0;
+	e[1] = e1;
+	e[2] = e2;
+	e[3] = e3;
+	e[4] = e4;
+	e[5] = e5;
+	e[6] = e6;
+	e[7] = e7;
 }
 
 bool Matrix4::isAffine2DTransform() const
