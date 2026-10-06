@@ -928,25 +928,6 @@ void setTargetFrameRate(float fps)
 	env->DeleteLocalRef(clazz);
 }
 
-void reportFrameWork(uint64_t nanoseconds)
-{
-	JNIEnv *env = (JNIEnv*) SDL_GetAndroidJNIEnv();
-	if (env == nullptr)
-		return;
-
-	jobject activity = (jobject) SDL_GetAndroidActivity();
-	if (activity == nullptr)
-		return;
-
-	jclass clazz = env->GetObjectClass(activity);
-	static jmethodID method = env->GetMethodID(clazz, "reportFrameWork", "(J)V");
-
-	if (method != nullptr)
-		env->CallVoidMethod(activity, method, (jlong) nanoseconds);
-
-	env->DeleteLocalRef(clazz);
-}
-
 } // android
 } // love
 

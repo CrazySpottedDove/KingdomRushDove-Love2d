@@ -48,11 +48,6 @@
 #include <SDL3/SDL_video.h>
 #endif
 
-#ifdef LOVE_ANDROID
-#include "common/android.h"
-#include <ctime>
-#endif
-
 namespace love
 {
 namespace graphics
@@ -1188,30 +1183,6 @@ void Graphics::present(void *screenshotCallbackData)
 {
 	if (!isActive())
 		return;
-
-#ifdef LOVE_ANDROID
-	// Report the CPU time actually spent on the previous frame to the Android
-	// ADPF scheduler. Because the game's frame limiter sleeps between presents
-	// (sleep consumes almost no CPU time), the thread CPU-time delta between
-	// two presents closely tracks the real per-frame CPU work. This gives the
-	// scheduler an accurate signal so it can treat the app as a game.
-	{
-		static bool hasPrevious = false;
-		static uint64_t previousCpuNs = 0;
-
-		struct timespec now;
-		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) == 0)
-		{
-			uint64_t cpuNs = (uint64_t) now.tv_sec * 1000000000ull + (uint64_t) now.tv_nsec;
-
-			if (hasPrevious)
-				love::android::reportFrameWork(cpuNs - previousCpuNs);
-
-			previousCpuNs = cpuNs;
-			hasPrevious = true;
-		}
-	}
-#endif
 
 	if (isRenderTargetActive())
 		throw love::Exception("present cannot be called while a render target is active.");
