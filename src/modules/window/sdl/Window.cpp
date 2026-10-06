@@ -124,10 +124,12 @@ void Window::setGLFramebufferAttributes(bool sRGB)
 	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 	SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
 
-	// Always use 24/8 depth/stencil.
+	// Use an 8-bit stencil buffer (love.graphics.stencil needs it) but no depth
+	// buffer: love's window settings default to depth = false, so a depth buffer
+	// would only waste GPU memory and bandwidth (especially on tiled mobile GPUs).
 	// Changing this after initial window creation would need the context to be
 	// destroyed and recreated, which we really don't want.
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
 	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
 	// Backbuffer MSAA is handled by the love.graphics implementation.

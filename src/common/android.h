@@ -25,6 +25,7 @@
 
 #ifdef LOVE_ANDROID
 
+#include <cstdint>
 #include <string>
 
 namespace love
@@ -112,6 +113,27 @@ void *getIOFromContentProtocol(const char *path);
  * @return Pointer to PHYSFS_AndroidInit structure, casted to pointer of char.
  */
 const char *getArg0();
+
+/**
+ * Hints the system about the application's desired target frame rate.
+ *
+ * On Android this drives both the display's preferred frame rate
+ * (Surface.setFrameRate with FIXED_SOURCE compatibility) and the target work
+ * duration of the ADPF (PerformanceHintManager) session, so the scheduler can
+ * treat the app as a frame-producing game. Call this whenever the user-facing
+ * frame rate changes. No-op on older Android versions and other platforms.
+ *
+ * @param fps The desired frame rate in frames per second. Values <= 0 disable
+ *            the hint.
+ **/
+void setTargetFrameRate(float fps);
+
+/**
+ * Reports the CPU time a frame took, in nanoseconds, to the Android ADPF
+ * scheduler. Should be called once per displayed frame. No-op if no
+ * performance hint session is active.
+ **/
+void reportFrameWork(uint64_t nanoseconds);
 
 } // android
 } // love

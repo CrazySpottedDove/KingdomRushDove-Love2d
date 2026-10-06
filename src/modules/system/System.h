@@ -117,6 +117,17 @@ public:
 	bool hasBackgroundMusic() const;
 
 	/**
+	 * Hints the platform about the desired target frame rate of the game.
+	 *
+	 * On Android this updates the surface frame rate and the ADPF performance
+	 * hint target. It does not actually cap the frame rate; the game is
+	 * responsible for matching it. No-op on other platforms.
+	 *
+	 * @param fps The desired frame rate. Values <= 0 disable the hint.
+	 */
+	virtual void setTargetFrameRate(float fps) const;
+
+	/**
 	 * Gets the list of locales in order of user preference.
 	 * 
 	 * The returned string from this function has format of

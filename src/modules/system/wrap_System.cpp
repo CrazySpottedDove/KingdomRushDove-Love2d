@@ -94,6 +94,13 @@ int w_openURL(lua_State *L)
 	return 1;
 }
 
+int w_setTargetFrameRate(lua_State *L)
+{
+	float fps = (float) luaL_checknumber(L, 1);
+	instance()->setTargetFrameRate(fps);
+	return 0;
+}
+
 int w_vibrate(lua_State *L)
 {
 	double seconds = luaL_optnumber(L, 1, 0.5);
@@ -133,6 +140,7 @@ static const luaL_Reg functions[] =
 	{ "getPowerInfo", w_getPowerInfo },
 	{ "openURL", w_openURL },
 	{ "vibrate", w_vibrate },
+	{ "setTargetFrameRate", w_setTargetFrameRate },
 	{ "hasBackgroundMusic", w_hasBackgroundMusic },
 	{ "getPreferredLocales", w_getPreferredLocales },
 	{ 0, 0 }

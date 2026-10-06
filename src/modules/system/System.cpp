@@ -79,6 +79,15 @@ bool System::hasBackgroundMusic() const
 #endif
 }
 
+void System::setTargetFrameRate(float fps) const
+{
+#if defined(LOVE_ANDROID)
+	love::android::setTargetFrameRate(fps);
+#else
+	LOVE_UNUSED(fps);
+#endif
+}
+
 bool System::getConstant(const char *in, System::PowerState &out)
 {
 	return powerStates.find(in, out);
