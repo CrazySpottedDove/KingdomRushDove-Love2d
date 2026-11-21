@@ -187,6 +187,17 @@ class LuaHTTPS {
             } catch (Exception ignored) {
                 total = 0;
             }
+            String contentRange = connection.getHeaderField("Content-Range");
+            if (contentRange != null) {
+                int slash = contentRange.lastIndexOf('/');
+                if (slash >= 0) {
+                    try {
+                        total = Long.parseLong(contentRange.substring(slash + 1).trim());
+                    } catch (Exception ignored) {
+                        total = 0;
+                    }
+                }
+            }
 
             while ((readed = in.read(temp)) != -1) {
                 response.write(temp, 0, readed);
