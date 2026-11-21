@@ -30,6 +30,7 @@ class LuaHTTPS {
     private HashMap<String, String> headers;
     private long progressCallback;
 
+    @Keep
     private static native void nativeProgress(long callback, long received, long total);
 
     public LuaHTTPS() {
@@ -146,7 +147,16 @@ class LuaHTTPS {
 
             try {
                 OutputStream out = connection.getOutputStream();
-                out.write(postData);
+                int offset = 0;
+                while (offset < postData.length) {
+                    int length = Math.min(4096, postData.length - offset);
+                    out.write(postData, offset, length);
+                    offset += length;
+                    if (progressCallback != 0) {
+                        nativeProgress(progressCallback, offset, postData.length);
+                    }
+                }
+                out.close();
             } catch (Exception e) {
                 Log.e(TAG, "Error", e);
                 connection.disconnect();
