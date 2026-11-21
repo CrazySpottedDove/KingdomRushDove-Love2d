@@ -202,7 +202,7 @@ class LuaHTTPS {
             while ((readed = in.read(temp)) != -1) {
                 response.write(temp, 0, readed);
                 received += readed;
-                if (progressCallback != 0) {
+                if (progressCallback != 0 && (postData == null || !canSendData())) {
                     nativeProgress(progressCallback, received, total);
                 }
             }
