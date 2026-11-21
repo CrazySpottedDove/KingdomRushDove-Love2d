@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <map>
 
@@ -21,6 +22,7 @@ public:
 		std::string url;
 		std::string postdata;
 		std::string method;
+		std::function<void(uint64_t, uint64_t)> progress;
 	};
 
 	struct Reply

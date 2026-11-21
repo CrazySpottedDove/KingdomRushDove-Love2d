@@ -28,6 +28,9 @@ class LuaHTTPS {
     private byte[] response;
     private int responseCode;
     private HashMap<String, String> headers;
+    private long progressCallback;
+
+    private static native void nativeProgress(long callback, long received, long total);
 
     public LuaHTTPS() {
         headers = new HashMap<String, String>();
@@ -40,6 +43,7 @@ class LuaHTTPS {
         postData = null;
         response = null;
         responseCode = 0;
+        progressCallback = 0;
         headers.clear();
     }
 
@@ -61,6 +65,11 @@ class LuaHTTPS {
     @Keep
     public void addHeader(String key, String value) {
         headers.put(key, value);
+    }
+
+    @Keep
+    public void setProgressCallback(long callback) {
+        progressCallback = callback;
     }
 
     @Keep
@@ -161,9 +170,20 @@ class LuaHTTPS {
             int readed;
             byte[] temp = new byte[4096];
             ByteArrayOutputStream response = new ByteArrayOutputStream();
+            long received = 0;
+            long total = 0;
+            try {
+                total = Long.parseLong(connection.getHeaderField("Content-Length"));
+            } catch (Exception ignored) {
+                total = 0;
+            }
 
             while ((readed = in.read(temp)) != -1) {
                 response.write(temp, 0, readed);
+                received += readed;
+                if (progressCallback != 0) {
+                    nativeProgress(progressCallback, received, total);
+                }
             }
 
             this.response = response.toByteArray();

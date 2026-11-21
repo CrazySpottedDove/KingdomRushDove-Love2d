@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include <type_traits>
+#include <cstdint>
 
 #include "../common/LibraryLoader.h"
 
@@ -47,6 +48,16 @@ static std::string getStringUTF(JNIEnv *env, jstring str)
 
 	env->ReleaseStringUTFChars(str, c);
 	return result;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_love2d_luahttps_LuaHTTPS_nativeProgress(
+	JNIEnv *, jclass, jlong callback, jlong received, jlong total)
+{
+	if (callback == 0)
+		return;
+	const auto *progress = reinterpret_cast<const std::function<void(uint64_t, uint64_t)> *>(callback);
+	if (*progress)
+		(*progress)((uint64_t) received, (uint64_t) total);
 }
 
 AndroidClient::AndroidClient()
@@ -151,6 +162,9 @@ HTTPSClient::Reply AndroidClient::request(const HTTPSClient::Request &req)
 			env->DeleteLocalRef(headerValue);
 		}
 	}
+
+	jmethodID setProgressCallback = env->GetMethodID(httpsClass, "setProgressCallback", "(J)V");
+	env->CallVoidMethod(httpsObject, setProgressCallback, (jlong) (uintptr_t) &req.progress);
 
 	// Do request
 	HTTPSClient::Reply response;
