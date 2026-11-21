@@ -168,6 +168,9 @@ class LuaHTTPS {
 
             this.response = response.toByteArray();
             response.close();
+            if (in != null) {
+                in.close();
+            }
 
             // Read headers
             headers.clear();
@@ -180,7 +183,10 @@ class LuaHTTPS {
             return false;
         }
 
-        connection.disconnect();
+        // Do not call disconnect() here: after the response body has been fully
+        // consumed and the stream closed, keeping the connection allows the JVM
+        // connection pool to reuse the same TCP/TLS connection for the next
+        // request.
         return true;
     }
 
