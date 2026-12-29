@@ -79,6 +79,11 @@ android {
             applicationIdSuffix '.debug'
         }
         release {
+            externalNativeBuild {
+                cmake {
+                    arguments "-DDOVE_PLAYER=ON"
+                }
+            }
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

@@ -21,10 +21,16 @@ tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md
 (
     cd "$cache"
     if [[ -n "$devcmd" ]]; then
-        cmd.exe /d /c call "$devcmd" -arch=amd64 -host_arch=amd64 '&&' python build.py windows -j "$1"
+        cmd.exe /d /c call "$devcmd" -arch=amd64 -host_arch=amd64 '&&' python build.py windows -j "$@"
     else
-        python.exe build.py windows -j "$1"
+        python.exe build.py windows -j "$@"
     fi
 )
-mkdir -p dist/windows
-cp -r "$cache/dist/windows/." dist/windows/
+if [[ ${2:-} == --release ]]; then
+    mkdir -p dist/release
+    cp "$cache/dist/release/windows.zip" dist/release/
+    python3 -m zipfile -e dist/release/windows.zip dist/release/windows
+else
+    mkdir -p dist/windows
+    cp -r "$cache/dist/windows/." dist/windows/
+fi

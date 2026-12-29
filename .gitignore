@@ -80,3 +80,4 @@ stamp-h1
 !/platform/android/gradlew.bat
 /build/
 /dist/
+__pycache__/

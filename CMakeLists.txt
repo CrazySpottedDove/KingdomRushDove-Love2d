@@ -27,6 +27,28 @@ cmake_minimum_required(VERSION 3.19)
 
 project(love)
 
+option(DOVE_PLAYER "Optimize the Dove player runtime for distribution" OFF)
+if(DOVE_PLAYER)
+	if(ANDROID)
+		# The Android toolchain already enables LTO and section GC via Gradle.
+		add_link_options("-Wl,--icf=safe")
+	else()
+		include(CheckIPOSupported)
+		check_ipo_supported(RESULT dove_ipo OUTPUT dove_ipo_error LANGUAGES C CXX)
+		if(NOT dove_ipo)
+			message(FATAL_ERROR "Dove player builds require LTO: ${dove_ipo_error}")
+		endif()
+		set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+		if(MSVC)
+			add_compile_options(/Gy /Gw)
+			add_link_options(/OPT:REF /OPT:ICF /INCREMENTAL:NO)
+		elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+			add_compile_options(-ffunction-sections -fdata-sections)
+			add_link_options("-Wl,--gc-sections")
+		endif()
+	endif()
+endif()
+
 set(CMAKE_MODULE_PATH "${love_SOURCE_DIR}/extra/cmake" ${CMAKE_MODULE_PATH})
 set(CMAKE_POSITION_INDEPENDENT_CODE TRUE) # Needed for shared libs on Linux. (-fPIC).
 set(CMAKE_CXX_STANDARD 17)
@@ -1952,6 +1974,13 @@ set(LIBLOVE_LIBRARIES
 	love_3p_wuff
 	love_3p_xxhash
 )
+if(DOVE_PLAYER AND NOT WIN32)
+	# Keep the public LÖVE / Lua symbols. The shader compilers and GL loader
+	# are private to the renderer and need no dynamic exports.
+	set_target_properties(love_3p_glad love_3p_glslang love_3p_spirv_cross PROPERTIES
+		C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The engine modules reference each other. End the group after CMake
 	# expands their INTERFACE targets so GNU ld can rescan all archives.

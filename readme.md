@@ -1,6 +1,25 @@
 # KingdomRushDove-Love2d
 
-这是 KingdomRushDove 使用的 LÖVE 12.0 定制开发版。三端共用根目录的 `src/`，游戏代码和素材保留在游戏仓库。
+这是 KingdomRushDove 使用的 LÖVE 12.0 定制引擎。三端共用根目录的 `src/`，游戏代码和素材保留在游戏仓库。
+
+## 开发与发布
+
+日常提交放在 `dev`，本地 `release` 记录通过构建与回归测试的候选版本。确认候选提交后可在 `release` 分支执行 `git merge --ff-only <已验证的提交>`。切换分支不会改变本地构建参数，也不会自动签名、推送或发布。CI 在 `release` 分支及面向它的 PR 上检查玩家包，其他分支默认检查开发版。手动运行 CI 可勾选 `player`。
+
+默认的桌面开发版保留优化，方便测量真实性能。Linux 保留未剥离的二进制文件，Windows 带控制台启动器 `lovec.exe`，Android 使用可调试的应用包和优化过的原生库。开发产物在 `dist/<平台>/`。
+
+在任一分支添加 `--release` 或 `RELEASE=1` 构建玩家版。桌面构建缓存位于 `build/release/`，Gradle 独立管理 Android 的构建变体。发布时取下表列出的归档文件，桌面归档只包含启动程序、运行库和许可证。Linux 依赖宿主系统的动态库。
+
+| 目标 | 命令 | 玩家包 |
+| --- | --- | --- |
+| Windows x64 | `make windows RELEASE=1` | `dist/release/windows.zip` |
+| Linux | `make linux RELEASE=1` | `dist/release/linux.tar.gz` |
+| Android arm64 启动器 | `make android RELEASE=1` | `dist/release/android/*normal*unsigned.apk` |
+| Android arm64 内嵌游戏 | `make android-package GAME=/path/game.love RELEASE=1` | `dist/release/android/*embed*unsigned.apk` |
+
+玩家版对桌面引擎启用链接时优化和无用代码剔除，Linux 仅在安装阶段剥离符号。Android 保留 LTO、R8 和资源压缩，同时在链接时合并可安全合并的相同函数。沿用原有模块集合、LuaJIT 和 FFI，不要求玩家 CPU 支持构建机器的特有指令集。
+
+LuaJIT 在引擎进程里执行脚本。Windows 的 `lua51.dll` 和 Android 的 `libluajit.so` 由锁定的 `dependencies/megasource/libs/LuaJIT` 构建。Linux 默认动态链接系统 LuaJIT，单独修改 megasource 不会影响它。
 
 ## 从根目录构建
 
