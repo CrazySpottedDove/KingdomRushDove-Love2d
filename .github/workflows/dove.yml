@@ -58,6 +58,17 @@ jobs:
         run: |
           python -m zipfile -c smoke.love testing/dove/main.lua
           python build.py android --game smoke.love -j 4 ${{ env.PLAYER_FLAG }}
+          for apk in dist/android/*.apk dist/release/android/*.apk; do
+            [[ -f "$apk" ]] || continue
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+            libs=$(mktemp -d)
+            unzip -q "$apk" 'lib/arm64-v8a/*.so' -d "$libs"
+            for lib in "$libs"/lib/arm64-v8a/*.so; do
+              readelf -lW "$lib" | awk '$1 == "LOAD" {print $NF}' | while read -r align; do
+                (( align >= 16384 )) || { echo "Invalid ELF alignment $align in $lib"; exit 1; }
+              done
+            done
+          done
       - if: matrix.target == 'linux'
         env:
           SDL_VIDEODRIVER: offscreen
