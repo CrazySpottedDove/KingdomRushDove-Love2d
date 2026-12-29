@@ -1974,7 +1974,11 @@ set(LIBLOVE_LIBRARIES
 	love_3p_wuff
 	love_3p_xxhash
 )
-if(DOVE_PLAYER AND NOT WIN32)
+if(DOVE_PLAYER AND MSVC)
+	# Prefer compact code in the shader compilers. Keep /O2 on the draw path.
+	target_compile_options(love_3p_glslang PRIVATE /Os)
+	target_compile_options(love_3p_spirv_cross PRIVATE /Os)
+elseif(DOVE_PLAYER AND NOT WIN32)
 	# Keep the public LÖVE / Lua symbols. The shader compilers and GL loader
 	# are private to the renderer and need no dynamic exports.
 	set_target_properties(love_3p_glad love_3p_glslang love_3p_spirv_cross PROPERTIES
