@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -20,7 +20,13 @@
 
 #pragma once
 
+#include "common/config.h"
+
 #define VK_NO_PROTOTYPES
+#ifdef LOVE_WINDOWS
+	#define VK_USE_PLATFORM_WIN32_KHR
+	#define WIN32_LEAN_AND_MEAN
+#endif
 #include "libraries/vulkanheaders/vulkan.h"
 
 #include "libraries/volk/volk.h"

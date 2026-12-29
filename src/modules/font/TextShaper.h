@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -138,7 +138,7 @@ protected:
 	static inline bool isWhitespace(uint32 codepoint) { return codepoint == ' ' || codepoint == '\t'; }
 
 	std::vector<StrongRef<Rasterizer>> rasterizers;
-	std::vector<float> dpiScales;
+	float dpiScale;
 
 private:
 

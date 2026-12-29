@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -99,12 +99,12 @@ public:
 	 *
 	 * @param str A string of text.
 	 **/
-	int getWidth(const std::string &str);
+	float getWidth(const std::string &str);
 
 	/**
 	 * Returns the width of the passed glyph.
 	 **/
-	int getWidth(uint32 glyph);
+	float getWidth(uint32 glyph);
 
 	/**
 	 * Returns the maximal width of a wrapped string

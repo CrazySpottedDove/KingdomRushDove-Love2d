@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -67,6 +67,10 @@ void LuaThread::threadFunction()
 	luax_require(L, "love");
 	lua_pop(L, 1);
 #endif // LOVE_BUILD_STANDALONE
+
+	// We might want to add more input-related modules to this list.
+	luax_preload(L, luax_module_threaderror, "love.window");
+	luax_preload(L, luax_module_threaderror, "love.graphics");
 
 	luax_require(L, "love.thread");
 	lua_pop(L, 1);

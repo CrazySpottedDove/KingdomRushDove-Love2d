@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -66,8 +66,8 @@ private:
 	std::vector<hb_buffer_t *> hbBuffers;
 
 	GlyphIndex spaceGlyphIndex;
-	int tabSpacesAdvanceX;
-	int tabSpacesAdvanceY;
+	int32 tabSpacesAdvanceX;
+	int32 tabSpacesAdvanceY;
 
 }; // HarfbuzzShaper
 

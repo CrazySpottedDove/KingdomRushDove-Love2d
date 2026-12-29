@@ -1,5 +1,5 @@
 /**
-* Copyright (c) 2006-2025 LOVE Development Team
+* Copyright (c) 2006-2026 LOVE Development Team
 *
 * This software is provided 'as-is', without any express or implied
 * warranty.  In no event will the authors be held liable for any damages
@@ -608,12 +608,12 @@ void Font::printf(graphics::Graphics *gfx, const std::vector<love::font::Colored
 	printv(gfx, m, drawcommands, vertices);
 }
 
-int Font::getWidth(const std::string &str)
+float Font::getWidth(const std::string &str)
 {
 	return shaper->getWidth(str);
 }
 
-int Font::getWidth(uint32 glyph)
+float Font::getWidth(uint32 glyph)
 {
 	return shaper->getGlyphAdvance(glyph);
 }

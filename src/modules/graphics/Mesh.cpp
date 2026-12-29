@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -757,7 +757,7 @@ void Mesh::drawInternal(Graphics *gfx, const Matrix4 &m, int instancecount, Buff
 		Shader::attachDefault(primitiveType == PRIMITIVE_POINTS ? Shader::STANDARD_POINTS : Shader::STANDARD_DEFAULT);
 
 	if (Shader::current)
-		Shader::current->validateDrawState(primitiveType, texture);
+		Shader::current->validateDrawState(gfx, primitiveType, texture);
 
 	bool attributesIDneedsupdate = !attributesID.isValid();
 

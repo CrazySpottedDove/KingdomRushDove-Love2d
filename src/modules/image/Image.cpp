@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -25,6 +25,8 @@
 #include "magpie/PNGHandler.h"
 #include "magpie/STBHandler.h"
 #include "magpie/EXRHandler.h"
+#include "magpie/QOIHandler.h"
+#include "magpie/WEBPHandler.h"
 
 #include "magpie/ddsHandler.h"
 #include "magpie/PVRHandler.h"
@@ -50,11 +52,13 @@ Image::Image()
 		new PNGHandler,
 		new STBHandler,
 		new EXRHandler,
+		new WEBPHandler,
 		new DDSHandler,
 		new PVRHandler,
 		new KTXHandler,
 		new PKMHandler,
 		new ASTCHandler,
+		new QOIHandler,
 	};
 }
 

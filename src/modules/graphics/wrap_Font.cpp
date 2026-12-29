@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -93,12 +93,12 @@ int w_Font_getWidth(lua_State *L)
 	if (lua_type(L, 2) == LUA_TSTRING)
 	{
 		const char *str = luaL_checkstring(L, 2);
-		luax_catchexcept(L, [&](){ lua_pushinteger(L, t->getWidth(str)); });
+		luax_catchexcept(L, [&](){ lua_pushnumber(L, t->getWidth(str)); });
 	}
 	else
 	{
 		uint32 glyph = (uint32) luaL_checknumber(L, 2);
-		luax_catchexcept(L, [&](){ lua_pushinteger(L, t->getWidth(glyph)); });
+		luax_catchexcept(L, [&](){ lua_pushnumber(L, t->getWidth(glyph)); });
 	}
 	return 1;
 }

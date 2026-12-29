@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -122,14 +122,15 @@ public:
 		THEME_MAX_ENUM
 	};
 
-	struct WindowSize
+	struct DisplayMode
 	{
 		int width;
 		int height;
+		double refreshRate;
 
-		bool operator == (const WindowSize &w) const
+		bool operator == (const DisplayMode &w) const
 		{
-			return w.width == width && w.height == height;
+			return w.width == width && w.height == height && refreshRate == w.refreshRate;
 		}
 	};
 
@@ -185,11 +186,11 @@ public:
 
 	virtual DisplayOrientation getDisplayOrientation(int displayindex) const = 0;
 
-	virtual std::vector<WindowSize> getFullscreenSizes(int displayindex) const = 0;
+	virtual std::vector<DisplayMode> getFullscreenModes(int displayindex) const = 0;
 
 	virtual void getDesktopDimensions(int displayindex, int &width, int &height) const = 0;
 
-	virtual void setPosition(int x, int y, int displayindex) = 0;
+	virtual void setPosition(int x, int y, int displayindex, bool waitForSync) = 0;
 	virtual void getPosition(int &x, int &y, int &displayindex) = 0;
 
 	virtual Rect getSafeArea() const = 0;

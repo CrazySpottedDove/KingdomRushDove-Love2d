@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -56,6 +56,9 @@ static PixelFormat convertFormat(dds::dxinfo::DXGIFormat dxformat)
 	case DXGI_FORMAT_R10G10B10A2_TYPELESS:
 	case DXGI_FORMAT_R10G10B10A2_UNORM:
 		return PIXELFORMAT_RGB10A2_UNORM;
+
+	case DXGI_FORMAT_R10G10B10A2_UINT:
+		return PIXELFORMAT_RGB10A2_UINT;
 
 	case DXGI_FORMAT_R11G11B10_FLOAT:
 		return PIXELFORMAT_RG11B10_FLOAT;

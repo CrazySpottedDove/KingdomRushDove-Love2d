@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -176,6 +176,9 @@ float Source::getMinVolume() const
 
 void Source::setMaxVolume(float volume)
 {
+	#ifndef AL_SOFT_gain_clamp_ex
+		volume = std::min(volume, 1.0f);
+	#endif
 	this->maxVolume = volume;
 }
 

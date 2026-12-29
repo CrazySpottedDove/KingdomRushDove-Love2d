@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -65,6 +65,7 @@ public:
 		uint32 blendStateKey;
 		uint64 colorRenderTargetFormats;
 		uint32 depthStencilFormat;
+		uint32 topology;
 		ColorChannelMask colorChannelMask;
 		uint8 msaa;
 

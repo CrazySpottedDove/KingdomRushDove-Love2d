@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2006-2025 LOVE Development Team
+ * Copyright (c) 2006-2026 LOVE Development Team
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -310,6 +310,9 @@ TextureFormat Vulkan::getTextureFormat(PixelFormat format)
 		break;
 	case PIXELFORMAT_RGB10A2_UNORM:  // LSB->MSB: [r: g: b: a]
 		textureFormat.internalFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+		break;
+	case PIXELFORMAT_RGB10A2_UINT:  // LSB->MSB: [r: g: b: a]
+		textureFormat.internalFormat = VK_FORMAT_A2B10G10R10_UINT_PACK32;
 		break;
 	case PIXELFORMAT_RG11B10_FLOAT:  // LSB->MSB: [r: g: b]
 		textureFormat.internalFormat = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
