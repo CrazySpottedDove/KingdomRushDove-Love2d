@@ -14,25 +14,28 @@ ROOT = HERE.parents[2]
 CASES = ("normal", "notices", "dense", "logic")
 
 
-def stage(source, game):
+def stage(source, game, width=1920, height=1080):
     game.mkdir()
     for folder in ("all", "all-desktop", "kr1", "kr1-desktop", "dove_modules", "lib", "plugin", "patches", "_assets"):
         shutil.copytree(source / folder, game / folder)
-    for pattern in ("*.lua", "*.so", "current_version_commit_hash.txt"):
+    for pattern in ("*.lua", "*.so", "*.dll", "current_version_commit_hash.txt"):
         for path in source.glob(pattern):
-            shutil.copyfile(path, game / path.name)
-    main = (game / "main.lua").read_text().replace("love.window.minimize()", "")
-    (game / "main.lua").write_text(main + "\n" + (HERE / "scene.lua").read_text())
-    conf = (game / "conf.lua").read_text()
-    conf = conf.replace("t.window.width = 320", "t.window.width = 1920")
-    conf = conf.replace("t.window.height = 240", "t.window.height = 1080")
-    (game / "conf.lua").write_text(conf)
+            if path.name != "args.lua":
+                shutil.copyfile(path, game / path.name)
+    main = (game / "main.lua").read_text(encoding="utf-8").replace("love.window.minimize()", "")
+    (game / "main.lua").write_text(main + "\n" + (HERE / "scene.lua").read_text(encoding="utf-8"), encoding="utf-8")
+    conf = (game / "conf.lua").read_text(encoding="utf-8")
+    conf = conf.replace("t.window.width = 320", f"t.window.width = {width}")
+    conf = conf.replace("t.window.height = 240", f"t.window.height = {height}")
+    (game / "conf.lua").write_text(conf.replace("t.console = true", "t.console = false"), encoding="utf-8")
 
 
 def enable_multi(game):
     """Adapt the disposable copy only. Keep capacity and shader boundaries."""
     path = game / "all/render_utils.lua"
     source = path.read_text()
+    if "G.newMultiSpriteBatch(" in source:
+        return
     edits = [
         (2, r"G\.newSpriteBatch\(temp_canvas, ", "G.newMultiSpriteBatch("),
         (6, r"if last_texture then\s+batch:setTexture\(last_texture\)\s+end", ""),
@@ -56,6 +59,21 @@ def count_batches(game):
     # Only instrument the disposable copy. Refuse to count if the loop has changed.
     path = game / "all/render_utils.lua"
     source = path.read_text()
+    if "G.newMultiSpriteBatch(" in source:
+        draw = "G.draw(batch)"
+        if source.count(draw) != 1 or source.count("flush()") != 3:
+            raise RuntimeError("Check the shared flush function in all/render_utils.lua")
+        path.write_text(source.replace("local function flush()", "local function flush(shaderChange)")
+                        .replace("flush()\n", "flush(true)\n", 1)
+                        .replace(draw, """
+            local profile = _G.krdBatchCounts
+            if profile then
+                if shaderChange then profile.shader = profile.shader + 1 end
+                profile.total = profile.total + 1
+                profile.sprites = profile.sprites + batch:getCount()
+            end
+            G.draw(batch)"""))
+        return
     split = "if batch_count == BATCH_SIZE or f._shader ~= current_shader or ss.atlas and ss.atlas ~= current_atlas then"
     if source.count(split) != 4 or source.count("G.draw(batch)") != 6:
         raise RuntimeError("Check the batch split conditions in all/render_utils.lua")
