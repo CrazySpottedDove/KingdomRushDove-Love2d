@@ -83,13 +83,17 @@ HarfbuzzShaper::~HarfbuzzShaper()
 
 void HarfbuzzShaper::setFallbacks(const std::vector<Rasterizer*> &fallbacks)
 {
-	for (size_t i = 1; i < rasterizers.size(); i++)
+	// Keep the old FT face data alive until its hb_font is destroyed. If
+	// validation throws, the previous fonts and buffers must still work.
+	auto previousRasterizers = rasterizers;
+	TextShaper::setFallbacks(fallbacks);
+	lastCodepoints.clear();
+
+	for (size_t i = 1; i < hbBuffers.size(); i++)
 	{
 		hb_buffer_destroy(hbBuffers[i]);
 		hb_font_destroy(hbFonts[i]);
 	}
-
-	TextShaper::setFallbacks(fallbacks);
 
 	hbFonts.resize(rasterizers.size());
 	hbBuffers.resize(rasterizers.size());
@@ -135,6 +139,24 @@ bool HarfbuzzShaper::isValidGlyph(uint32 glyphindex, const std::vector<uint32> &
 	return false;
 }
 
+const std::vector<HarfbuzzShaper::BufferRange> &HarfbuzzShaper::getBufferRanges(const ColoredCodepoints &codepoints, Range range, std::vector<BufferRange> &scratch)
+{
+	// Measurement, wrapping and drawing often shape the same label in succession.
+	// Only reuse whole strings: Harfbuzz also looks outside a subrange for context.
+	const auto &cps = codepoints.cps;
+	bool cacheable = !cps.empty() && cps.size() <= 128 && range.first == 0 && range.getSize() == cps.size();
+	if (cacheable && lastCodepoints == cps)
+		return lastRanges;
+
+	// Any other shaping request can overwrite the shared Harfbuzz buffers.
+	lastCodepoints.clear();
+	auto &ranges = cacheable ? lastRanges : scratch;
+	computeBufferRanges(codepoints, range, ranges);
+	if (cacheable)
+		lastCodepoints = cps;
+	return ranges;
+}
+
 void HarfbuzzShaper::computeBufferRanges(const ColoredCodepoints &codepoints, Range range, std::vector<BufferRange> &bufferranges)
 {
 	bufferranges.clear();
@@ -162,7 +184,7 @@ void HarfbuzzShaper::computeBufferRanges(const ColoredCodepoints &codepoints, Ra
 	// For each font, figure out the ranges of valid glyphs in the given string,
 	// and add the rest to a list to be shaped by the next fallback font.
 	// Harfbuzz doesn't have its own fallback API.
-	for (size_t rasti = 0; rasti < rasterizers.size(); rasti++)
+	for (size_t rasti = 0; rasti < rasterizers.size() && !fallbackranges.empty(); rasti++)
 	{
 		hb_buffer_t *hbb = hbBuffers[rasti];
 		hb_buffer_reset(hbb);
@@ -262,8 +284,8 @@ void HarfbuzzShaper::computeGlyphPositions(const ColoredCodepoints &codepoints, 
 
 	const float dpiScaleInverse = 1.0f / dpiScale;
 
-	std::vector<BufferRange> bufferranges;
-	computeBufferRanges(codepoints, range, bufferranges);
+	std::vector<BufferRange> scratch;
+	const auto &bufferranges = getBufferRanges(codepoints, range, scratch);
 
 	float maxwidth = curpos.x;
 
@@ -275,13 +297,13 @@ void HarfbuzzShaper::computeGlyphPositions(const ColoredCodepoints &codepoints, 
 		hb_buffer_t *hbbuffer = hbBuffers[bufferrange.index];
 
 		const hb_glyph_info_t *glyphinfos = hb_buffer_get_glyph_infos(hbbuffer, nullptr);
-		hb_glyph_position_t *glyphpositions = hb_buffer_get_glyph_positions(hbbuffer, nullptr);
+		const hb_glyph_position_t *glyphpositions = hb_buffer_get_glyph_positions(hbbuffer, nullptr);
 		hb_direction_t direction = hb_buffer_get_direction(hbbuffer);
 
 		for (size_t i = bufferrange.range.first; i <= bufferrange.range.last; i++)
 		{
 			const hb_glyph_info_t &info = glyphinfos[i];
-			hb_glyph_position_t &glyphpos = glyphpositions[i];
+			hb_glyph_position_t glyphpos = glyphpositions[i];
 
 			// TODO: this doesn't handle situations where the user inserted a color
 			// change in the middle of some characters that get combined into a single
@@ -317,7 +339,6 @@ void HarfbuzzShaper::computeGlyphPositions(const ColoredCodepoints &codepoints, 
 			{
 				gindex = spaceGlyphIndex;
 
-				// This should be safe to overwrite.
 				// TODO: RTL support?
 				glyphpos.x_offset = 0;
 				glyphpos.y_offset = 0;
@@ -386,21 +407,21 @@ int HarfbuzzShaper::computeWordWrapIndex(const ColoredCodepoints &codepoints, Ra
 
 	const float dpiScaleInverse = 1.0f / dpiScale;
 
-	std::vector<BufferRange> bufferranges;
-	computeBufferRanges(codepoints, range, bufferranges);
+	std::vector<BufferRange> scratch;
+	const auto &bufferranges = getBufferRanges(codepoints, range, scratch);
 
 	for (const auto &bufferrange : bufferranges)
 	{
 		hb_buffer_t *hbbuffer = hbBuffers[bufferrange.index];
 
 		const hb_glyph_info_t *glyphinfos = hb_buffer_get_glyph_infos(hbbuffer, nullptr);
-		hb_glyph_position_t *glyphpositions = hb_buffer_get_glyph_positions(hbbuffer, nullptr);
+		const hb_glyph_position_t *glyphpositions = hb_buffer_get_glyph_positions(hbbuffer, nullptr);
 		hb_direction_t direction = hb_buffer_get_direction(hbbuffer);
 
 		for (size_t i = bufferrange.range.first; i <= bufferrange.range.last; i++)
 		{
 			const hb_glyph_info_t &info = glyphinfos[i];
-			hb_glyph_position_t &glyphpos = glyphpositions[i];
+			hb_glyph_position_t glyphpos = glyphpositions[i];
 
 			uint32 clustercodepoint = codepoints.cps[info.cluster];
 
@@ -412,7 +433,6 @@ int HarfbuzzShaper::computeWordWrapIndex(const ColoredCodepoints &codepoints, Ra
 
 			if (clustercodepoint == '\t' && isUsingSpacesForTab())
 			{
-				// This should be safe to overwrite.
 				// TODO: RTL support?
 				glyphpos.x_offset = 0;
 				glyphpos.y_offset = 0;

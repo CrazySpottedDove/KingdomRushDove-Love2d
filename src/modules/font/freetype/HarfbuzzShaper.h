@@ -60,10 +60,15 @@ private:
 
 	void updateSpacesForTabInfo();
 	bool isValidGlyph(uint32 glyphindex, const std::vector<uint32> &codepoints, uint32 codepointindex);
+	const std::vector<BufferRange> &getBufferRanges(const ColoredCodepoints &codepoints, Range range, std::vector<BufferRange> &scratch);
 	void computeBufferRanges(const ColoredCodepoints &codepoints, Range range, std::vector<BufferRange> &bufferranges);
 
 	std::vector<hb_font_t *> hbFonts;
 	std::vector<hb_buffer_t *> hbBuffers;
+
+	// These describe the last short string still shaped in hbBuffers.
+	std::vector<uint32> lastCodepoints;
+	std::vector<BufferRange> lastRanges;
 
 	GlyphIndex spaceGlyphIndex;
 	int32 tabSpacesAdvanceX;
