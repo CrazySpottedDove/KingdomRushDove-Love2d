@@ -201,7 +201,7 @@ Please see https://github.com/love2d/megasource
 
 	find_package(Vorbis REQUIRED)
 	target_include_directories(lovedep::Vorbis INTERFACE ${VORBIS_INCLUDE_DIR})
-	target_link_libraries(lovedep::Vorbis INTERFACE ${VORBISFILE_LIBRARY})
+	target_link_libraries(lovedep::Vorbis INTERFACE ${VORBISFILE_LIBRARY} ${VORBIS_LIBRARY})
 
 	find_package(Ogg REQUIRED)
 	target_include_directories(lovedep::Ogg INTERFACE ${OGG_INCLUDE_DIR})

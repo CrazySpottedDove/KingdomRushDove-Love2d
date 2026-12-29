@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ! -f dependencies/megasource/CMakeLists.txt ]]; then
+    git submodule update --init -- dependencies/megasource
+fi
+
+# MSVC and the LuaJIT batch build need a drive-letter working directory.
+cache=$(git config --local --get dove.windowsBuildDir || true)
+if [[ -z "$cache" || ! -d "$cache" ]]; then
+    temp=$(cd /mnt/c && cmd.exe /d /c 'echo %TEMP%' | tr -d '\r')
+    cache=$(mktemp -d "$(wslpath -u "$temp")/krd.XXXXXX")
+    git config --local dove.windowsBuildDir "$cache"
+fi
+
+devcmd=$(git config --local --get dove.vsDevCmd || true)
+echo "Windows build directory: $cache"
+tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource |
+    (cd "$cache" && tar.exe -xf -)
+
+(
+    cd "$cache"
+    if [[ -n "$devcmd" ]]; then
+        cmd.exe /d /c call "$devcmd" -arch=amd64 -host_arch=amd64 '&&' python build.py windows -j "$1"
+    else
+        python.exe build.py windows -j "$1"
+    fi
+)
+mkdir -p dist/windows
+cp -r "$cache/dist/windows/." dist/windows/

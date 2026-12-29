@@ -3,3 +3,7 @@
 *.c diff=cpp
 *.cpp diff=cpp
 *.h diff=cpp
+
+/CMakeLists.txt whitespace=cr-at-eol
+/platform/android/gradlew text eol=lf
+/platform/android/gradlew.bat text eol=crlf

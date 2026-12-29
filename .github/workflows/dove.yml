@@ -1,0 +1,62 @@
+name: Dove
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            host: ubuntu-24.04
+          - target: windows
+            host: windows-2022
+          - target: android
+            host: ubuntu-24.04
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libluajit-5.1-dev libfreetype-dev libharfbuzz-dev \
+            libopenal-dev libmodplug-dev libtheora-dev libvorbis-dev libogg-dev zlib1g-dev \
+            libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libasound2-dev libcurl4-openssl-dev
+          cmake -S dependencies/megasource/libs/SDL3 -B build/sdl -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DSDL_TEST_LIBRARY=OFF -DSDL_WAYLAND=OFF
+          cmake --build build/sdl --parallel 4
+          sudo cmake --install build/sdl
+          sudo ldconfig
+      - if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.target == 'android'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - run: python build.py ${{ matrix.target }} -j 4
+      - if: matrix.target == 'android'
+        run: |
+          python -m zipfile -c smoke.love testing/dove/main.lua
+          python build.py android --game smoke.love -j 4
+      - if: matrix.target == 'linux'
+        env:
+          SDL_VIDEODRIVER: offscreen
+          ALSOFT_DRIVERS: 'null'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          timeout 30 dist/linux/bin/love testing/dove --renderers opengl
+      - if: matrix.target == 'windows'
+        run: |
+          foreach ($file in 'love.exe','lovec.exe','love.dll','SDL3.dll','lua51.dll','OpenAL32.dll') {
+            if (!(Test-Path "dist/windows/$file")) { throw "Missing $file" }
+          }
