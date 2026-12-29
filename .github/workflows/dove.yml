@@ -1,10 +1,20 @@
 name: Dove
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      player:
+        description: Test the player packages
+        type: boolean
+        default: false
 permissions:
   contents: read
 
 jobs:
   build:
+    env:
+      PLAYER_FLAG: ${{ (github.ref_name == 'release' || github.base_ref == 'release' || inputs.player) && '--release' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,21 +53,36 @@ jobs:
           java-version: '17'
       - if: matrix.target == 'android'
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
-      - run: python build.py ${{ matrix.target }} -j 4
+      - run: python build.py ${{ matrix.target }} -j 4 ${{ env.PLAYER_FLAG }}
       - if: matrix.target == 'android'
         run: |
           python -m zipfile -c smoke.love testing/dove/main.lua
-          python build.py android --game smoke.love -j 4
+          python build.py android --game smoke.love -j 4 ${{ env.PLAYER_FLAG }}
       - if: matrix.target == 'linux'
         env:
           SDL_VIDEODRIVER: offscreen
           ALSOFT_DRIVERS: 'null'
           GALLIUM_DRIVER: llvmpipe
         run: |
-          timeout 30 dist/linux/bin/love testing/dove --renderers opengl
-          timeout 30 dist/linux/bin/love testing/dove/multisprite --renderers opengl
+          runtime=dist/linux
+          if [[ -n "$PLAYER_FLAG" ]]; then
+            runtime=$(mktemp -d)
+            tar -xf dist/release/linux.tar.gz -C "$runtime"
+            test -f "$runtime/license.txt"
+          fi
+          timeout 30 "$runtime/bin/love" testing/dove --renderers opengl
+          timeout 30 "$runtime/bin/love" testing/dove/multisprite --renderers opengl
       - if: matrix.target == 'windows'
         run: |
-          foreach ($file in 'love.exe','lovec.exe','love.dll','SDL3.dll','lua51.dll','OpenAL32.dll') {
-            if (!(Test-Path "dist/windows/$file")) { throw "Missing $file" }
+          $runtime = 'dist/windows'
+          $files = @('love.exe','love.dll','SDL3.dll','lua51.dll','OpenAL32.dll','license.txt')
+          if ($env:PLAYER_FLAG) {
+            $runtime = "$env:RUNNER_TEMP/dove-player"
+            Expand-Archive dist/release/windows.zip $runtime
+            if (Test-Path "$runtime/lovec.exe") { throw 'Unexpected console launcher' }
+          } else {
+            $files += 'lovec.exe'
+          }
+          foreach ($file in $files) {
+            if (!(Test-Path "$runtime/$file")) { throw "Missing $file" }
           }

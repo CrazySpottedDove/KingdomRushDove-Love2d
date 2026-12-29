@@ -68,7 +68,11 @@ make linux
 python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2
 python3 testing/dove/profile/run.py ~/KingdomRushDove --batches
 python3 testing/dove/profile/run.py ~/KingdomRushDove --multi --case dense
+make linux RELEASE=1
+python3 testing/dove/profile/run.py ~/KingdomRushDove --release --case dense --repeat 2
 ```
+
+`--release` 运行 `dist/release/linux/bin/love`。测量耗时用玩家版，定位函数时可使用开发版或 `build/release/linux/` 下保留符号的同一次构建。比较两种构建时使用相同的游戏提交、场景、分辨率和驱动，并交替运行多轮。
 
 可用 `--case dense` 只测单组。程序复制游戏运行文件，并隔离存档和配置。加载、建塔、推进至目标波次后切换到 director，按 1/144 秒固定步长走实际更新和绘制路径，预热 216 帧，去掉限帧等待。测试模式关闭声音输出，不自动加载外部插件。默认模式保留游戏绘制循环。`--batches` 只统计旧路径的分批原因，不能用于计时。`--multi` 在临时副本中启用多纹理接口，保留每批 90 个精灵的限制和 Shader 切换边界。两个选项互斥。游戏渲染循环发生变化时，先检查 `run.py` 中的 `enable_multi` 是否仍适用。
 

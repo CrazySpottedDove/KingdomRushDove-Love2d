@@ -76,14 +76,14 @@ def count_batches(game):
     """))
 
 
-def capture(work, prefix, case, batches):
+def capture(work, prefix, case, batches, engine):
     home = work / prefix.name
     home.mkdir()
     env = dict(os.environ, XDG_DATA_HOME=str(home), XDG_CACHE_HOME=str(work / "cache"),
                XDG_CONFIG_HOME=str(home), KRD_TEST_RESOLUTION="1920x1080",
                KRD_PROFILE=case, KRD_BOUNDS=str(prefix.with_suffix(".times")),
                SDL_VIDEODRIVER="offscreen", ALSOFT_DRIVERS="null")
-    cmd = [ROOT / "dist/linux/bin/love", "game", "-test", "--renderers", "opengl"]
+    cmd = [engine, "game", "-test", "--renderers", "opengl"]
     if batches:
         env["KRD_BATCH_PROFILE"] = "1"
     else:
@@ -156,12 +156,17 @@ def main():
     parser.add_argument("game", type=Path)
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--release", action="store_true", help="Measure the packaged Linux player")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--batches", action="store_true", help="Count sprite batch splits instead of sampling CPU")
     mode.add_argument("--multi", action="store_true", help="Use multi-texture SpriteBatches in the temporary game")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
+    engine = ROOT / ("dist/release" if args.release else "dist") / "linux/bin/love"
+    if not engine.is_file():
+        parser.error(f"Build the engine first. Missing {engine}")
+    print("Engine", engine, flush=True)
     os.environ["DEBUGINFOD_URLS"] = ""
     dest = ROOT / "build/profile"
     dest.mkdir(parents=True, exist_ok=True)
@@ -178,7 +183,7 @@ def main():
         for i in range(args.repeat):
             for case in cases:
                 prefix = results / f"{case}-{i+1}"
-                capture(work, prefix, case, args.batches)
+                capture(work, prefix, case, args.batches, engine)
                 report(prefix, args.batches)
 
 
