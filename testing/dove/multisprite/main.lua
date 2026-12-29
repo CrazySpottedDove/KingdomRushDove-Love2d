@@ -1,0 +1,233 @@
+local G = love.graphics
+
+local function imageData(i)
+	local data = love.image.newImageData(4 + math.floor((i-1) / 3), 8)
+	data:mapPixel(function(x, y)
+		return i / 10, x / 16, y / 8, 0.75
+	end)
+	return data
+end
+
+local function image(i)
+	local tex = G.newImage(imageData(i), { mipmaps = true })
+	tex:setFilter("nearest", "nearest")
+	return tex
+end
+
+local function render(draw, shader)
+	local canvas = G.newCanvas(48, 12, { dpiscale = 1 })
+	G.setCanvas(canvas)
+	G.clear(0, 0, 0, 0)
+	G.setShader(shader)
+	local before = G.getStats().drawcalls
+	draw()
+	G.flushBatch()
+	local calls = G.getStats().drawcalls - before
+	assert(G.getShader() == shader)
+	G.setShader()
+	G.setCanvas()
+	return G.readbackTexture(canvas):getString(), calls
+end
+
+local function checkStreamReuse(textures)
+	local a, b = textures[1], textures[2]
+	local single = G.newSpriteBatch(a, 90, "stream")
+	local multi = G.newMultiSpriteBatch(1, "stream")
+	local large = G.newSpriteBatch(b, 1024, "stream")
+	local array = G.newArrayTexture({imageData(1), imageData(2)})
+	array:setFilter("nearest", "nearest")
+	local layers = G.newSpriteBatch(array, 1, "stream")
+	layers:addLayer(2, 44, 0)
+	for i = 1, 1024 do large:add(0, 0) end
+	large:setDrawRange(1024, 1)
+	multi:add(a, 0, 0)
+	multi:add(b, 4, 0)
+
+	local expected = render(function()
+		for i, tex in ipairs({a, a, a, b, a, b, a, b, a, b, a, b}) do
+			G.draw(tex, 4*(i-1), 0)
+		end
+	end)
+	for frame = 1, 5 do
+		local actual = render(function()
+			-- Explicit flushes must not clobber pending automatic draws.
+			G.draw(a, 0, 0)
+			single:clear()
+			single:add(4, 0)
+			single:flush()
+			single:flush()
+			G.draw(single)
+			G.draw(multi, 8, 0)
+			-- Force stream growth between uses of the same unmodified batch.
+			large:flush()
+			G.draw(multi, 16, 0)
+			single:set(1, 24, 0)
+			G.draw(single)
+			G.draw(large, 28, 0)
+			single:clear()
+			single:add(32, 0)
+			G.draw(single)
+			multi:setDrawRange(2, 1)
+			G.draw(multi, 32, 0)
+			multi:setDrawRange()
+			G.draw(single, 8, 0)
+			G.draw(layers)
+		end)
+		assert(actual == expected, "stream reuse changed pixels in frame " .. frame)
+		G.present()
+	end
+end
+
+function love.load()
+	print(G.getRendererInfo())
+	local textures = {}
+	for i = 1, 9 do textures[i] = image(i) end
+	local batch = G.newMultiSpriteBatch(1, "dynamic")
+	assert(batch:typeOf("SpriteBatch") and batch:isMultiTexture())
+	local quad = G.newQuad(1, 1, 3, 5, textures[1])
+	local transform = love.math.newTransform(1, 2)
+	local order = {1, 2, 1, 3, 4, 5, 6, 7, 8, 2}
+	local function fill()
+		batch:clear()
+		batch:setColor(1, 1, 1, 1)
+		for i, id in ipairs(order) do
+			local tex = textures[id]
+			if i == 1 then
+				assert(batch:add(tex, quad, transform) == i)
+			else
+				assert(batch:add(tex, (i-1)*3, 2) == i)
+			end
+		end
+	end
+	local function check(expected, shader)
+		local first, count = batch:getDrawRange()
+		first, count = first or 1, count or #order
+		local reference = render(function()
+			for i = first, math.min(first+count-1, #order) do
+				local tex = textures[order[i]]
+				assert(batch:getTexture(i) == tex)
+				if i == 1 then
+					G.draw(tex, quad, transform)
+				else
+					G.draw(tex, (i-1)*3, 2)
+				end
+			end
+		end, shader)
+		local actual, calls = render(function() G.draw(batch) end, shader)
+		assert(expected == calls, ("expected %d draws, got %d"):format(expected, calls))
+		assert(reference == actual, "SpriteBatch differs from ordered individual draws")
+	end
+
+	fill()
+	assert(batch:getBufferSize() >= #order)
+	check(1)
+	order[11] = 9
+	batch:add(textures[9], 30, 2)
+	batch:flush()
+	check(2)
+	batch:setDrawRange(3, 9)
+	check(2)
+	batch:setDrawRange(10, 2)
+	check(1)
+	batch:setDrawRange()
+	order[2], order[10] = 3, 3
+	batch:set(2, textures[3], 3, 2)
+	batch:setTexture(textures[3], 10)
+	check(1)
+	local shader = G.newShader([[
+		vec4 effect(vec4 color, Image tex, vec2 uv, vec2 pixel) {
+			return Texel(tex, uv).bgra * color + vec4(VaryingTexCoord.z);
+		}
+	]])
+	check(11, shader)
+	check(1)
+	batch:set(2, textures[1], 3, 2)
+	order[2] = 1
+	check(9, shader)
+	check(1)
+	assert(not pcall(batch.set, batch, 0, textures[1]))
+	assert(not pcall(batch.set, batch, 12, textures[1]))
+	assert(not pcall(batch.addLayer, batch, 1))
+	assert(not pcall(batch.getTexture, batch, 0))
+	assert(not pcall(batch.setTexture, batch, textures[1], 12))
+	batch:clear()
+	assert(batch:getCount() == 0)
+	local _, empty = render(function() G.draw(batch) end)
+	assert(empty == 0)
+	fill()
+	check(1)
+
+	local single = G.newSpriteBatch(textures[1], 2)
+	assert(not single:isMultiTexture())
+	single:add(0, 0)
+	single:setTexture(textures[2])
+	assert(single:getTexture() == textures[2])
+	local layer = love.image.newImageData(2, 2)
+	local array = G.newArrayTexture({layer, layer})
+	local layered = G.newSpriteBatch(array, 2)
+	assert(layered:addLayer(2) == 1)
+	assert(not pcall(batch.add, batch, array))
+	render(function()
+		G.draw(layered)
+		G.draw(batch)
+		G.draw(single)
+	end)
+
+	local stream = G.newMultiSpriteBatch(1, "stream")
+	local canvas = G.newCanvas(4, 4, { dpiscale = 1 })
+	stream:add(canvas)
+	G.setCanvas(canvas)
+	assert(not pcall(G.draw, stream))
+	G.clear(0, 1, 1, 1)
+	G.setCanvas()
+	stream:setColor(1, 0, 0, 1)
+	stream:add(textures[1], 0, 0, 0, 0.5)
+	local expected = render(function()
+		G.draw(canvas, 2, 1)
+		G.setColor(1, 0, 0, 1)
+		G.draw(textures[1], 2, 1, 0, 0.5)
+		G.setColor(1, 1, 1, 1)
+	end)
+	local actual, calls = render(function() G.draw(stream, 2, 1) end)
+	assert(expected == actual and calls == 1)
+
+	-- Clearing a batch must release even the textures of the last GPU draw.
+	collectgarbage("collect")
+	local count = G.getStats().textures
+	stream:clear()
+	for i = 1, 8 do stream:add(image(i)) end
+	collectgarbage("collect")
+	assert(G.getStats().textures == count + 8)
+	G.draw(stream)
+	stream:clear()
+	collectgarbage("collect")
+	assert(G.getStats().textures == count, "multi-texture shader kept old textures alive")
+	checkStreamReuse(textures)
+	print("Dove multi-texture SpriteBatch OK")
+	if love.system.getOS() == "Android" then
+		local renderer, version, vendor, device = G.getRendererInfo()
+		local result = table.concat({
+			"PASS   /   SpriteBatch",
+			renderer .. "   " .. version, vendor .. "   " .. device, "",
+			"8 textures in 1 draw, 9 in 2 draws",
+			"Pixels, custom shader and stream reuse passed.",
+			"Tap to close."
+		}, "\n")
+		function love.draw()
+			local scale = math.min(G.getWidth() / 380, G.getHeight() / 180)
+			G.scale(scale)
+			G.printf(result, 16, 18, G.getWidth() / scale - 32, "left")
+		end
+		function love.touchpressed() love.event.quit() end
+	else
+		love.event.quit(0)
+	end
+end
+
+-- Keep the on-screen error handler on devices without a console.
+if love.system.getOS() ~= "Android" then
+	function love.errorhandler(message)
+		print(debug.traceback(message))
+		return function() return 1 end
+	end
+end

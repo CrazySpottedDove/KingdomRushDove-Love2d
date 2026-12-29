@@ -24,6 +24,7 @@
 #include <cstring>
 
 // C++
+#include <memory>
 #include <unordered_map>
 
 // LOVE
@@ -45,6 +46,7 @@ class Graphics;
 class Texture;
 class Quad;
 class Buffer;
+class Shader;
 
 class SpriteBatch : public Drawable
 {
@@ -52,11 +54,12 @@ public:
 
 	static love::Type type;
 
-	SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUsage usage);
+	SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUsage usage, Shader *multiShader = nullptr);
 	virtual ~SpriteBatch();
 
 	int add(const Matrix4 &m, int index = -1);
 	int add(Quad *quad, const Matrix4 &m, int index = -1);
+	int add(Texture *tex, Quad *quad, const Matrix4 &m, int index = -1);
 	int addLayer(int layer, const Matrix4 &m, int index = -1);
 	int addLayer(int layer, Quad *quad, const Matrix4 &m, int index = -1);
 
@@ -66,6 +69,10 @@ public:
 
 	void setTexture(Texture *newtexture);
 	Texture *getTexture() const;
+	void setTexture(Texture *newtexture, int index);
+	Texture *getTexture(int index) const;
+	bool isMultiTexture() const { return multi != nullptr; }
+	static std::string getMultiTextureCode();
 
 	/**
 	 * Set the current color for this SpriteBatch. The sprites added after this
@@ -109,6 +116,9 @@ public:
 private:
 
 	void updateVertexAttributes(Graphics *gfx);
+	int addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index);
+	void updateTextureSlots();
+	void drawMulti(Graphics *gfx, int start, int count);
 
 	struct AttachedAttribute
 	{
@@ -125,6 +135,8 @@ private:
 	void setBufferSize(int newsize);
 
 	StrongRef<Texture> texture;
+	struct MultiTexture;
+	std::unique_ptr<MultiTexture> multi;
 
 	// Max number of sprites in the batch.
 	int size;

@@ -40,7 +40,40 @@ namespace graphics
 
 love::Type SpriteBatch::type("SpriteBatch", &Drawable::type);
 
-SpriteBatch::SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUsage usage)
+// Dove extension. Each sprite owns its texture independently of the GPU slots.
+static constexpr int MAX_SPRITE_TEXTURES = 8;
+
+struct SpriteBatch::MultiTexture
+{
+	StrongRef<Shader> shader;
+	std::vector<StrongRef<Texture>> textures;
+	bool customAttributes = false;
+};
+
+std::string SpriteBatch::getMultiTextureCode()
+{
+	// GLES 3 requires constant sampler indices. Compute gradients before the
+	// branch so mipmapped textures also work in non-uniform control flow.
+	std::string code = "uniform Image SpriteTextures[" + std::to_string(MAX_SPRITE_TEXTURES) + R"(];
+void effect()
+{
+	highp vec2 uv = VaryingTexCoord.st;
+	highp vec2 dx = dFdx(uv), dy = dFdy(uv);
+	int slot = int(VaryingTexCoord.z + 0.5);
+	vec4 color;
+)";
+	for (int i = 0; i < MAX_SPRITE_TEXTURES; i++)
+	{
+		if (i > 0)
+			code += "else ";
+		if (i + 1 < MAX_SPRITE_TEXTURES)
+			code += "if (slot == " + std::to_string(i) + ") ";
+		code += "color = textureGrad(SpriteTextures[" + std::to_string(i) + "], uv, dx, dy);\n";
+	}
+	return code + "love_PixelColor = color * VaryingColor;\n}\n";
+}
+
+SpriteBatch::SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUsage usage, Shader *multiShader)
 	: texture(texture)
 	, size(size)
 	, next(0)
@@ -56,10 +89,16 @@ SpriteBatch::SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUs
 	if (size <= 0)
 		throw love::Exception("Invalid SpriteBatch size.");
 
-	if (texture == nullptr)
+	if (multiShader)
+	{
+		multi.reset(new MultiTexture);
+		multi->shader.set(multiShader);
+		multi->textures.reserve(size);
+	}
+	else if (texture == nullptr)
 		throw love::Exception("A texture must be used when creating a SpriteBatch.");
 
-	if (texture->getTextureType() == TEXTURE_2D_ARRAY)
+	if (multi || texture->getTextureType() == TEXTURE_2D_ARRAY)
 		vertex_format = CommonFormat::XYf_STPf_RGBAub;
 	else
 		vertex_format = CommonFormat::XYf_STf_RGBAub;
@@ -87,6 +126,8 @@ SpriteBatch::~SpriteBatch()
 
 int SpriteBatch::add(const Matrix4 &m, int index /*= -1*/)
 {
+	if (multi)
+		throw love::Exception("Expected a texture for this sprite.");
 	return add(texture->getQuad(), m, index);
 }
 
@@ -127,14 +168,45 @@ int SpriteBatch::add(Quad *quad, const Matrix4 &m, int index /*= -1*/)
 	return index;
 }
 
+static void checkSpriteTexture(Texture *tex)
+{
+	if (tex->getTextureType() != TEXTURE_2D || !tex->isReadable()
+		|| isPixelFormatInteger(tex->getPixelFormat()) || tex->getSamplerState().depthSampleMode.hasValue)
+		throw love::Exception("Multi-texture SpriteBatches require readable 2D textures compatible with an Image sampler.");
+}
+
+int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
+{
+	if (!multi)
+		throw love::Exception("Expected a multi-texture SpriteBatch.");
+	if (index < -1 || index >= next)
+		throw love::Exception("Invalid sprite index: %d", index + 1);
+
+	checkSpriteTexture(tex);
+	if (index == -1 && next >= size)
+	{
+		multi->textures.reserve(size * 2);
+		setBufferSize(size * 2);
+	}
+
+	if (index == -1)
+		multi->textures.emplace_back(tex);
+	else
+		multi->textures[index].set(tex);
+
+	return addWithLayer(0, quad ? quad : tex->getQuad(), m, index);
+}
+
 int SpriteBatch::addLayer(int layer, const Matrix4 &m, int index)
 {
+	if (multi)
+		throw love::Exception("addLayer requires an Array Texture.");
 	return addLayer(layer, texture->getQuad(), m, index);
 }
 
 int SpriteBatch::addLayer(int layer, Quad *quad, const Matrix4 &m, int index)
 {
-	if (vertex_format != CommonFormat::XYf_STPf_RGBAub)
+	if (multi || vertex_format != CommonFormat::XYf_STPf_RGBAub)
 		throw love::Exception("addLayer can only be called on a SpriteBatch that uses an Array Texture.");
 
 	if (index < -1 || index >= size)
@@ -146,6 +218,11 @@ int SpriteBatch::addLayer(int layer, Quad *quad, const Matrix4 &m, int index)
 	if (index == -1 && next >= size)
 		setBufferSize(size * 2);
 
+	return addWithLayer(layer, quad, m, index);
+}
+
+int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index)
+{
 	const Vector2 *quadpositions = quad->getVertexPositions();
 	const Vector2 *quadtexcoords = quad->getVertexTexCoords();
 
@@ -175,14 +252,51 @@ int SpriteBatch::addLayer(int layer, Quad *quad, const Matrix4 &m, int index)
 
 void SpriteBatch::clear()
 {
+	if (multi)
+	{
+		multi->textures.clear();
+		modified_sprites.invalidate();
+	}
+
 	// Reset the position of the next index.
 	next = 0;
+}
+
+void SpriteBatch::updateTextureSlots()
+{
+	Texture *slots[MAX_SPRITE_TEXTURES];
+	int used = 0;
+	auto vertices = (XYf_STPf_RGBAub *) vertex_data;
+	for (int i = 0; i < next; i++)
+	{
+		Texture *tex = multi->textures[i];
+		int slot = 0;
+		while (slot < used && slots[slot] != tex)
+			slot++;
+		if (slot == used)
+		{
+			if (used == MAX_SPRITE_TEXTURES)
+				slot = used = 0;
+			slots[used++] = tex;
+		}
+
+		// Replacing one texture can change slots well beyond the edited sprite.
+		if (vertices[4*i].p != (float) slot)
+		{
+			for (int j = 0; j < 4; j++)
+				vertices[4*i+j].p = (float) slot;
+			modified_sprites.encapsulate(i);
+		}
+	}
 }
 
 void SpriteBatch::flush()
 {
 	if (modified_sprites.isValid())
 	{
+		if (multi)
+			updateTextureSlots();
+
 		size_t offset = modified_sprites.getOffset() * vertex_stride * 4;
 		size_t size = modified_sprites.getSize() * vertex_stride * 4;
 
@@ -197,6 +311,9 @@ void SpriteBatch::flush()
 
 void SpriteBatch::setTexture(Texture *newtexture)
 {
+	if (multi)
+		throw love::Exception("Expected a sprite index for this texture.");
+
 	if (texture->getTextureType() != newtexture->getTextureType())
 		throw love::Exception("Texture must have the same type as the SpriteBatch's previous texture.");
 
@@ -206,6 +323,24 @@ void SpriteBatch::setTexture(Texture *newtexture)
 Texture *SpriteBatch::getTexture() const
 {
 	return texture.get();
+}
+
+void SpriteBatch::setTexture(Texture *tex, int index)
+{
+	if (!multi || index < 0 || index >= next)
+		throw love::Exception("Invalid sprite index: %d", index + 1);
+
+	checkSpriteTexture(tex);
+	multi->textures[index].set(tex);
+	modified_sprites.encapsulate(index);
+}
+
+Texture *SpriteBatch::getTexture(int index) const
+{
+	if (!multi || index < 0 || index >= next)
+		throw love::Exception("Invalid sprite index: %d", index + 1);
+
+	return multi->textures[index];
 }
 
 void SpriteBatch::setColor(const Colorf &c)
@@ -243,16 +378,16 @@ void SpriteBatch::setBufferSize(int newsize)
 	void *new_vertex_data = realloc(vertex_data, vertex_size);
 	if (new_vertex_data == nullptr)
 		throw love::Exception("Out of memory.");
+	// realloc may have freed the previous address even if GPU allocation fails.
+	vertex_data = (uint8 *) new_vertex_data;
 
 	auto gfx = Module::getInstance<graphics::Graphics>(Module::M_GRAPHICS);
 	Buffer::Settings settings(array_buf->getUsageFlags(), array_buf->getDataUsage());
 	auto decl = Buffer::getCommonFormatDeclaration(vertex_format);
 
-	array_buf.set(gfx->newBuffer(settings, decl, nullptr, vertex_size, 0), Acquire::NORETAIN);
-
-	array_buf->fill(0, vertex_stride * 4 * new_next, new_vertex_data);
-
-	vertex_data = (uint8 *) new_vertex_data;
+	StrongRef<Buffer> newBuffer(gfx->newBuffer(settings, decl, nullptr, vertex_size, 0), Acquire::NORETAIN);
+	newBuffer->fill(0, vertex_stride * 4 * new_next, new_vertex_data);
+	array_buf = newBuffer;
 
 	size = newsize;
 	next = new_next;
@@ -293,6 +428,9 @@ void SpriteBatch::attachAttribute(const std::string &name, Buffer *buffer, Mesh 
 	if (newattrib.bindingIndex < 0 && getConstant(name.c_str(), builtinattrib))
 		newattrib.bindingIndex = (int)builtinattrib;
 
+	if (multi && newattrib.bindingIndex == ATTRIB_TEXCOORD)
+		throw love::Exception("A multi-texture SpriteBatch reserves VertexTexCoord for texture selection.");
+
 	attached_attributes[name] = newattrib;
 
 	attributesID.invalidate();
@@ -329,6 +467,8 @@ void SpriteBatch::updateVertexAttributes(Graphics *gfx)
 
 	buffers.set(0, array_buf, 0);
 	attributes.setCommonFormat(vertex_format, 0);
+	if (multi && multi->customAttributes)
+		attributes.set(ATTRIB_TEXCOORD, DATAFORMAT_FLOAT_VEC2, offsetof(XYf_STPf_RGBAub, s), 0);
 
 	int activebuffers = 1;
 
@@ -373,6 +513,68 @@ void SpriteBatch::updateVertexAttributes(Graphics *gfx)
 	attributesID = gfx->registerVertexAttributes(attributes);
 }
 
+void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
+{
+	const int end = start + count;
+	for (int i = start; i < end; i++)
+	{
+		if (gfx->isRenderTargetActive(multi->textures[i]))
+			throw love::Exception("Cannot sample a texture while it is an active Canvas.");
+	}
+
+	// A user shader expects an ordinary MainTex and two-component UVs.
+	if (multi->customAttributes)
+	{
+		while (start < end)
+		{
+			Texture *tex = multi->textures[start];
+			int stop = start + 1;
+			while (stop < end && multi->textures[stop].get() == tex)
+				stop++;
+			Shader::current->validateDrawState(gfx, PRIMITIVE_TRIANGLES, tex);
+			gfx->drawQuads(start, stop - start, attributesID, bufferBindings, tex);
+			start = stop;
+		}
+		return;
+	}
+
+	Shader *shader = multi->shader;
+	const auto *uniform = shader->getUniformInfo("SpriteTextures");
+	shader->validateDrawState(gfx, PRIMITIVE_TRIANGLES, nullptr);
+	struct Restore
+	{
+		Shader *shader;
+		const Shader::UniformInfo *uniform;
+		~Restore()
+		{
+			Shader::attachDefault(Shader::STANDARD_DEFAULT);
+			// The shared shader must not keep the last batch's atlases alive.
+			Texture *empty[MAX_SPRITE_TEXTURES] = {};
+			shader->sendTextures(uniform, empty, MAX_SPRITE_TEXTURES);
+		}
+	} restore{shader, uniform};
+
+	const auto vertices = (const XYf_STPf_RGBAub *) vertex_data;
+	Texture *fallback = gfx->getTextureOrDefaultForActiveShader(nullptr);
+	while (start < end)
+	{
+		Texture *slots[MAX_SPRITE_TEXTURES] = {};
+		int stop = start;
+		for (; stop < end; stop++)
+		{
+			int slot = (int) vertices[4*stop].p;
+			Texture *tex = multi->textures[stop];
+			if (slots[slot] && slots[slot] != tex)
+				break;
+			slots[slot] = tex;
+		}
+		shader->sendTextures(uniform, slots, MAX_SPRITE_TEXTURES);
+		shader->attach();
+		gfx->drawQuads(start, stop - start, attributesID, bufferBindings, fallback);
+		start = stop;
+	}
+}
+
 void SpriteBatch::draw(Graphics *gfx, const Matrix4 &m)
 {
 	if (next == 0)
@@ -392,12 +594,17 @@ void SpriteBatch::draw(Graphics *gfx, const Matrix4 &m)
 		}
 	}
 
-	if (Shader::current)
+	if (!multi && Shader::current)
 		Shader::current->validateDrawState(gfx, PRIMITIVE_TRIANGLES, texture);
 
 	flush(); // Upload any modified sprite data to the GPU.
 
 	bool attributesIDneedsupdate = !attributesID.isValid();
+	if (multi && multi->customAttributes != (gfx->getShader() != nullptr))
+	{
+		multi->customAttributes = gfx->getShader() != nullptr;
+		attributesIDneedsupdate = true;
+	}
 
 	for (const auto &it : attached_attributes)
 	{
@@ -430,7 +637,9 @@ void SpriteBatch::draw(Graphics *gfx, const Matrix4 &m)
 
 	count = std::min(count, next - start);
 
-	if (count > 0)
+	if (multi)
+		drawMulti(gfx, start, count);
+	else if (count > 0)
 	{
 		Texture *tex = gfx->getTextureOrDefaultForActiveShader(texture);
 		gfx->drawQuads(start, count, attributesID, bufferBindings, tex);

@@ -55,6 +55,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: |
           timeout 30 dist/linux/bin/love testing/dove --renderers opengl
+          timeout 30 dist/linux/bin/love testing/dove/multisprite --renderers opengl
       - if: matrix.target == 'windows'
         run: |
           foreach ($file in 'love.exe','lovec.exe','love.dll','SDL3.dll','lua51.dll','OpenAL32.dll') {

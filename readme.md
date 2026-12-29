@@ -20,6 +20,37 @@
 - Android 使用 JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
 - 嵌入的 ZIP 必须在根目录包含 `main.lua`。构建只把它复制到生成目录。附加 `--release` 或 `RELEASE=1` 生成未签名 APK，版本由 `platform/android/gradle.properties` 控制。发布签名和游戏仓库原有的打包流程独立管理。
 
+## 多纹理 SpriteBatch
+
+本分支新增 `love.graphics.newMultiSpriteBatch([size], [usage])`，返回普通的 `SpriteBatch` 对象。默认初始容量为 1000 个精灵，默认用法为 `"dynamic"`。容量不足时自动扩容。原有 `newSpriteBatch(texture, ...)` 和数组纹理接口保持原样。
+
+```lua
+local G = love.graphics
+local batch = G.newMultiSpriteBatch(256, "stream")
+
+local function drawSprites(atlasA, atlasB, quadA, quadB)
+    batch:clear()
+    batch:add(atlasA, quadA, 10, 20)
+    batch:add(atlasB, quadB, 30, 20)
+    batch:add(atlasA, quadA, 50, 20)
+    G.draw(batch)
+end
+```
+
+| 多纹理批次方法 | 行为 |
+| --- | --- |
+| `batch:add(texture, [quad,] ...)` | 返回从 1 开始的精灵编号。省略 Quad 时绘制整张纹理。后续参数支持原有位置、旋转、缩放等参数或 Transform。 |
+| `batch:set(id, texture, [quad,] ...)` | 重写已有精灵的纹理、几何、颜色和变换。 |
+| `batch:getTexture(id)` | 读取指定精灵的纹理。 |
+| `batch:setTexture(texture, id)` | 仅替换纹理，保持原来的顶点位置和归一化 UV。尺寸改变时可用 `set` 重建几何。 |
+| `batch:isMultiTexture()` | 新构造器返回的批次为 true，单纹理和数组纹理批次为 false。 |
+
+默认着色器每次最多采样 8 张不同的可读 2D 纹理，可混合尺寸。第 9 张会触发内部分批，保持添加顺序和透明混合顺序。只支持普通 Image 采样，整数纹理、深度比较采样和数组纹理不能混入。批次保留精灵使用的纹理引用，`clear()` 释放这些引用。纹理槽使用 `VertexTexCoord.z`，不能替换该顶点属性。
+
+自定义 Shader 下按连续同纹理的精灵分组，继续使用原有的 `MainTex` 和二维 UV。改变 Shader、混合模式、裁剪区域、Canvas 或其他绘制状态前，先绘制当前批次。批次不会保存每个精灵的图形状态。跨版本插件可以通过 `if love.graphics.newMultiSpriteBatch then ... end` 探测支持。
+
+在游戏的 `all/render_utils.lua` 中接入时，图集变化只需更新当前纹理并传给 `add`，不再为每次图集变化调用 `draw` 和 `clear`。使用 `dist/linux/bin/love testing/dove/multisprite --renderers opengl` 验证绘制结果和调用次数，也可指定 `vulkan`。
+
 ## 同步官方更新
 
 本项目从 Dove 定制提交 `640dba246` 起步，初始分叉点为 `5670df13b`。合并提交 `435a8b977` 已纳入官方 main 至 `cd273035e`。Android 外壳来自原工程 `476ccee9` 及本地构建参数，保留了安卓排序库，移除了本地签名配置。物理、手柄、视频模块沿用原来的裁剪设置。

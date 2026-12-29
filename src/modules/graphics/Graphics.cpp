@@ -347,6 +347,15 @@ love::graphics::SpriteBatch *Graphics::newSpriteBatch(Texture *texture, int size
 	return new SpriteBatch(this, texture, size, usage);
 }
 
+SpriteBatch *Graphics::newMultiSpriteBatch(int size, BufferDataUsage usage)
+{
+	// Compile on demand so ordinary SpriteBatches do not depend on this shader.
+	if (!multiSpriteShader)
+		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode()}, {}), Acquire::NORETAIN);
+
+	return new SpriteBatch(this, nullptr, size, usage, multiSpriteShader);
+}
+
 love::graphics::ParticleSystem *Graphics::newParticleSystem(Texture *texture, int size)
 {
 	return new ParticleSystem(texture, size);
@@ -691,6 +700,8 @@ Buffer *Graphics::getDefaultStorageBuffer()
 
 void Graphics::releaseDefaultResources()
 {
+	multiSpriteShader.set(nullptr);
+
 	for (int type = 0; type < TEXTURE_MAX_ENUM; type++)
 	{
 		for (int dataType = 0; dataType < DATA_BASETYPE_MAX_ENUM; dataType++)

@@ -1455,28 +1455,39 @@ int w_newImageFont(lua_State *L)
 	return 1;
 }
 
-int w_newSpriteBatch(lua_State *L)
+static int newSpriteBatch(lua_State *L, bool multi)
 {
 	luax_checkgraphicscreated(L);
 
-	Texture *texture = luax_checktexture(L, 1);
-	int size = (int) luaL_optinteger(L, 2, 1000);
+	Texture *texture = multi ? nullptr : luax_checktexture(L, 1);
+	int first = multi ? 1 : 2;
+	int size = (int) luaL_optinteger(L, first, 1000);
 	BufferDataUsage usage = BUFFERDATAUSAGE_DYNAMIC;
-	if (lua_gettop(L) > 2)
+	if (lua_gettop(L) > first)
 	{
-		const char *usagestr = luaL_checkstring(L, 3);
+		const char *usagestr = luaL_checkstring(L, first + 1);
 		if (!getConstant(usagestr, usage))
 			return luax_enumerror(L, "usage hint", getConstants(usage), usagestr);
 	}
 
 	SpriteBatch *t = nullptr;
-	luax_catchexcept(L,
-		[&](){ t = instance()->newSpriteBatch(texture, size, usage); }
-	);
+	luax_catchexcept(L, [&](){
+		t = multi ? instance()->newMultiSpriteBatch(size, usage) : instance()->newSpriteBatch(texture, size, usage);
+	});
 
 	luax_pushtype(L, t);
 	t->release();
 	return 1;
+}
+
+int w_newSpriteBatch(lua_State *L)
+{
+	return newSpriteBatch(L, false);
+}
+
+static int w_newMultiSpriteBatch(lua_State *L)
+{
+	return newSpriteBatch(L, true);
 }
 
 int w_newParticleSystem(lua_State *L)
@@ -4064,6 +4075,7 @@ static const luaL_Reg functions[] =
 	{ "newFont", w_newFont },
 	{ "newImageFont", w_newImageFont },
 	{ "newSpriteBatch", w_newSpriteBatch },
+	{ "newMultiSpriteBatch", w_newMultiSpriteBatch },
 	{ "newParticleSystem", w_newParticleSystem },
 	{ "newShader", w_newShader },
 	{ "newComputeShader", w_newComputeShader },

@@ -35,6 +35,7 @@ SpriteBatch *luax_checkspritebatch(lua_State *L, int idx)
 
 static inline int w_SpriteBatch_add_or_set(lua_State *L, SpriteBatch *t, int startidx, int index)
 {
+	Texture *texture = t->isMultiTexture() ? luax_checktexture(L, startidx++) : nullptr;
 	Quad *quad = luax_totype<Quad>(L, startidx);
 
 	if (quad != nullptr)
@@ -46,7 +47,9 @@ static inline int w_SpriteBatch_add_or_set(lua_State *L, SpriteBatch *t, int sta
 	{
 		luax_catchexcept(L, [&]()
 		{
-			if (quad)
+			if (texture)
+				index = t->add(texture, quad, m, index);
+			else if (quad)
 				index = t->add(quad, m, index);
 			else
 				index = t->add(m, index);
@@ -96,6 +99,8 @@ int w_SpriteBatch_set(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
 	int index = (int) luaL_checkinteger(L, 2) - 1;
+	if (t->isMultiTexture() && index < 0)
+		return luaL_error(L, "Invalid sprite index.");
 
 	w_SpriteBatch_add_or_set(L, t, 3, index);
 
@@ -140,14 +145,32 @@ int w_SpriteBatch_setTexture(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
 	Texture *tex = luax_checktexture(L, 2);
-	luax_catchexcept(L, [&](){ t->setTexture(tex); });
+	if (t->isMultiTexture())
+	{
+		int index = (int) luaL_checkinteger(L, 3) - 1;
+		luax_catchexcept(L, [&](){ t->setTexture(tex, index); });
+	}
+	else
+		luax_catchexcept(L, [&](){ t->setTexture(tex); });
 	return 0;
 }
 
 int w_SpriteBatch_getTexture(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
-	luax_pushtype(L, t->getTexture());
+	Texture *tex = t->getTexture();
+	if (t->isMultiTexture())
+	{
+		int index = (int) luaL_checkinteger(L, 2) - 1;
+		luax_catchexcept(L, [&](){ tex = t->getTexture(index); });
+	}
+	luax_pushtype(L, tex);
+	return 1;
+}
+
+static int w_SpriteBatch_isMultiTexture(lua_State *L)
+{
+	lua_pushboolean(L, luax_checkspritebatch(L, 1)->isMultiTexture());
 	return 1;
 }
 
@@ -270,6 +293,7 @@ static const luaL_Reg w_SpriteBatch_functions[] =
 	{ "flush", w_SpriteBatch_flush },
 	{ "setTexture", w_SpriteBatch_setTexture },
 	{ "getTexture", w_SpriteBatch_getTexture },
+	{ "isMultiTexture", w_SpriteBatch_isMultiTexture },
 	{ "setColor", w_SpriteBatch_setColor },
 	{ "getColor", w_SpriteBatch_getColor },
 	{ "getCount", w_SpriteBatch_getCount },

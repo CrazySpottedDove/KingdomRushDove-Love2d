@@ -489,6 +489,7 @@ public:
 	Font *newDefaultFont(int size, const font::TrueTypeRasterizer::Settings &settings);
 
 	SpriteBatch *newSpriteBatch(Texture *texture, int size, BufferDataUsage usage);
+	SpriteBatch *newMultiSpriteBatch(int size, BufferDataUsage usage);
 	ParticleSystem *newParticleSystem(Texture *texture, int size);
 
 	Shader *newShader(const std::vector<std::string> &stagessource, const Shader::CompileOptions &options);
@@ -1086,6 +1087,7 @@ protected:
 	bool active;
 
 	StrongRef<love::graphics::Font> defaultFont;
+	StrongRef<Shader> multiSpriteShader;
 
 	std::vector<ScreenshotInfo> pendingScreenshotCallbacks;
 	std::vector<StrongRef<GraphicsReadback>> pendingReadbacks;
