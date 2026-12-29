@@ -686,13 +686,12 @@ void Font::setFallbacks(const std::vector<Font *> &fallbacks)
 
 	shaper->setFallbacks(rasterizerfallbacks);
 
-	// Invalidate existing textures.
-	textureCacheID++;
-	glyphs.clear();
-	while (textures.size() > 1)
-		textures.pop_back();
-
-	rowHeight = textureX = textureY = TEXTURE_PADDING;
+	// Glyph quads sample a one-pixel border around each bitmap. Rewinding
+	// a used atlas would leave old glyphs in that transparent border.
+	if (glyphs.empty())
+		textureCacheID++;
+	else
+		loadVolatile();
 }
 
 float Font::getDPIScale() const
