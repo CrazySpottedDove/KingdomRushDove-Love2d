@@ -1952,7 +1952,17 @@ set(LIBLOVE_LIBRARIES
 	love_3p_wuff
 	love_3p_xxhash
 )
-target_link_libraries(liblove ${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	# The engine modules reference each other. End the group after CMake
+	# expands their INTERFACE targets so GNU ld can rescan all archives.
+	add_library(love_link_end INTERFACE)
+	target_link_libraries(love_link_end INTERFACE "-Wl,--end-group")
+	target_link_libraries(liblove PRIVATE "-Wl,--start-group"
+		${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES} love_link_end
+		PUBLIC lovedep::Lua lovedep::SDL)
+else()
+	target_link_libraries(liblove ${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES})
+endif()
 
 if(LOVE_EXTRA_DEPENDECIES)
 	add_dependencies(liblove ${LOVE_EXTRA_DEPENDECIES})
