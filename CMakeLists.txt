@@ -2056,6 +2056,11 @@ if(MSVC OR MINGW)
 		OUTPUT_NAME ${LOVE_CONSOLE_EXE_NAME})
 endif()
 
+if(MSVC)
+	target_sources(love PRIVATE extra/windows/dove.manifest)
+	target_sources(lovec PRIVATE extra/windows/dove.manifest)
+endif()
+
 function(post_step_move_dll ARG_POST_TARGET ARG_TARGET_OR_FILE)
 	if(TARGET ${ARG_TARGET_OR_FILE})
 		add_custom_command(TARGET ${ARG_POST_TARGET} POST_BUILD
