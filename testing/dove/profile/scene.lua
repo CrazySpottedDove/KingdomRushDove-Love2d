@@ -115,6 +115,48 @@ local function sample()
 	end
 end
 
+local function traceEvents()
+	local sound = require("sound_db")
+	local update, play = sound.update, sound._play
+	local requests = {}
+	local audio = 0
+	function sound:_play(request, sources)
+		requests[request.id] = (requests[request.id] or 0) + 1
+		return play(self, request, sources)
+	end
+	function sound:update(dt)
+		local start = now()
+		update(self, dt)
+		audio = audio + now() - start
+	end
+	local function traceQueue(i, kind, queue)
+		local names = {}
+		for _, e in ipairs(queue) do
+			local name = e.template_name
+			names[name] = (names[name] or 0) + 1
+		end
+		for name, n in pairs(names) do report(kind, i, name, n) end
+	end
+	return function(i, store)
+		if i > 0 then
+			report("audio_ms", i, audio * 1000)
+			for id, n in pairs(requests) do
+				report("plays", i, id, n)
+				if n > 1 then
+					local group = sound.sounds[id].source_group
+					for _, item in ipairs(sound.active_sources[group]) do
+						report("voice", i, group, item.id, item.source:getVolume(), tostring(item.source:isPlaying()))
+					end
+				end
+			end
+			if #store.pending_inserts > 0 then traceQueue(i, "insert", store.pending_inserts) end
+			if #store.pending_removals > 0 then traceQueue(i, "remove", store.pending_removals) end
+		end
+		audio = 0
+		for id in pairs(requests) do requests[id] = nil end
+	end
+end
+
 local boot = love.run
 function love.run()
 	boot()
@@ -193,6 +235,7 @@ function love.run()
 	local render = case ~= "logic"
 	local bounds = not wave and ffi.new("double[?][4]", count)
 	local times = ffi.new("double[?][6]", count)
+	local events = wave and os.getenv("KRD_EVENTS") == "1" and traceEvents()
 	local stats = {}
 	local draws, batches, samples = 0, 0, 0
 	local function frame(i)
@@ -235,6 +278,7 @@ function love.run()
 		local t4 = now()
 		collectgarbage("step")
 		local t5 = now()
+		if events then events(i, game.store) end
 		if i > 0 then
 			if bounds then
 				local b = bounds[i - 1]

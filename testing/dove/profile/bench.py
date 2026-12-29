@@ -109,6 +109,7 @@ def measure(game, version, engine, output, options, args):
                KRD_MEMORY=str(args.memory), KRD_MULTIPLIER=str(args.multiplier), ALSOFT_DRIVERS="null",
                XDG_DATA_HOME=str(game.parent / key), XDG_CONFIG_HOME=str(game.parent / key))
     env.pop("KRD_BATCH_PROFILE", None)
+    env["KRD_EVENTS"] = str(int(args.events))
     if args.lazy_towers:
         env["KRD_PRELOAD"] = "," + ",".join(args.preload) + ","
     else:
@@ -157,6 +158,7 @@ def main():
     parser.add_argument("--hud", action="store_true", help="Enable perf and draw perf_ui")
     diag = parser.add_mutually_exclusive_group()
     diag.add_argument("--sample", action="store_true", help="Sample LuaJIT stacks, affects timings")
+    diag.add_argument("--events", action="store_true", help="Trace sound processing and entity bursts by frame")
     diag.add_argument("--memory", type=int, default=0, metavar="N", help="Trace textures and return to map N times")
     parser.add_argument("--lazy-towers", action="store_true", help="Test loading tower textures on first use")
     parser.add_argument("--preload", nargs="+", default=[], metavar="PAGE", help="Tower pages to keep eager")
