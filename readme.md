@@ -81,6 +81,8 @@ Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 
 
 ## 战斗性能测试
 
+Windows x64 和 Linux 可以用 [第一关百倍出怪测试](testing/dove/profile/wave.md) 交替运行两个引擎，记录每帧耗时、LuaJIT 调用栈、纹理占用和关卡往返后的图集帧数。
+
 Linux 构建完成后，用 `python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2` 采集主线程运行数据。加 `--batches` 单独统计精灵批次拆分原因。测试使用临时游戏副本。详见[测试方法和实测结果](testing/dove/profile/README.md)。
 
 ## 同步官方更新

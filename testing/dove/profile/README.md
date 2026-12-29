@@ -1,5 +1,7 @@
 # 战斗主线程 CPU 基线
 
+本页保留第 12 关的历史数据。第一关 100 倍出怪的 Windows 对照和内存实验见[逐帧测试](wave.md)。
+
 引擎 `435a8b977` 含官方 `cd273035e`，沿用本地三端构建配置。游戏为 `d6f2c7119`。原始基线只测 Linux Release，环境为 WSL2、Ryzen 9 7945HX、RTX 4060 Laptop、Mesa 26.3.1 OpenGL 经 D3D12、SDL 离屏 1920×1080、关闭垂直同步。驱动采样表示 CPU 执行驱动代码的开销。未测 GPU 执行时间、原生 Windows、Android 真机或长期内存增长。
 
 ## 测量结果
