@@ -59,6 +59,10 @@ Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 
 
 用调试启动器打开打包为 `.love` 的 [SpriteBatch 自检](testing/dove/multisprite/main.lua)，可以在手机屏幕查看后端、GPU、像素和分批测试结果。若要单独测 GLES，在测试包的 `conf.lua` 内设置 `t.graphics.renderers = {"opengl"}`。
 
+## 战斗性能测试
+
+Linux 构建完成后，用 `python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2` 采集主线程运行数据。加 `--batches` 单独统计精灵批次拆分原因。测试使用临时游戏副本。详见[测试方法和实测结果](testing/dove/profile/README.md)。
+
 ## 同步官方更新
 
 本项目从 Dove 定制提交 `640dba246` 起步，初始分叉点为 `5670df13b`。合并提交 `435a8b977` 已纳入官方 main 至 `cd273035e`。Android 外壳来自原工程 `476ccee9` 及本地构建参数，保留了安卓排序库，移除了本地签名配置。物理、手柄、视频模块沿用原来的裁剪设置。
