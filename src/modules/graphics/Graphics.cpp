@@ -35,6 +35,7 @@
 
 // C++
 #include <algorithm>
+#include <cstring>
 #include <tuple>
 #include <stdlib.h>
 
@@ -1986,6 +1987,33 @@ void Graphics::dispatchIndirect(Shader *shader, Buffer *indirectargs, int argsin
 
 	if (!success)
 		throw love::Exception("Compute shader must have resources bound to all writable texture and buffer variables.");
+}
+
+uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings)
+{
+	// An explicit SpriteBatch:flush can occur while automatic draws are mapped.
+	// Keep a separate stream so neither one has to interrupt the other.
+	if (!spriteStream || spriteStream->getUsableSize() < bytes)
+	{
+		// Leave room for both in-flight frames, including on 32-bit builds.
+		if (bytes > SIZE_MAX / 4)
+			throw love::Exception("Sprite vertex stream is too large.");
+		size_t capacity = 64 * 1024;
+		if (spriteStream && spriteStream->getSize() <= SIZE_MAX / 4)
+			capacity = spriteStream->getSize() * 2;
+		while (capacity < bytes)
+			capacity *= 2;
+		spriteStream.set(newStreamBuffer(BUFFERUSAGE_VERTEX, capacity), Acquire::NORETAIN);
+		// Existing draws retain the old GPU buffer through deferred cleanup.
+		// Subsequent draws must refresh their cached (non-owning) binding.
+		++spriteStreamGeneration;
+	}
+
+	auto map = spriteStream->map(bytes);
+	memcpy(map.data, data, bytes);
+	bindings.set(0, spriteStream, spriteStream->unmap(bytes));
+	spriteStream->markUsed(bytes);
+	return spriteStreamGeneration;
 }
 
 Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawCommand &cmd)

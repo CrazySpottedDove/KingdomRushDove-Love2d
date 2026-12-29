@@ -113,6 +113,11 @@ SpriteBatch::SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUs
 
 	memset(vertex_data, 0, vertex_size);
 
+	// Streamed batches keep their authoritative copy on the CPU. Binding 0
+	// will point at a fresh slice of the shared stream after flush().
+	if (usage == BUFFERDATAUSAGE_STREAM && gfx->getSpriteStreamGeneration() != 0)
+		return;
+
 	Buffer::Settings settings(BUFFERUSAGEFLAG_VERTEX, usage);
 	auto decl = Buffer::getCommonFormatDeclaration(vertex_format);
 
@@ -292,6 +297,23 @@ void SpriteBatch::updateTextureSlots()
 
 void SpriteBatch::flush()
 {
+	if (!array_buf)
+	{
+		if (next == 0)
+			return;
+		auto gfx = Module::getInstance<Graphics>(Module::M_GRAPHICS);
+		if (!modified_sprites.isValid() && streamGeneration == gfx->getSpriteStreamGeneration())
+			return;
+
+		if (multi && modified_sprites.isValid())
+			updateTextureSlots();
+		// Even a one-sprite edit needs a complete snapshot. Earlier draws may
+		// still read the previous slice, including after clear() and reuse.
+		streamGeneration = gfx->uploadSpriteVertices(vertex_data, next * 4 * vertex_stride, bufferBindings);
+		modified_sprites.invalidate();
+		return;
+	}
+
 	if (modified_sprites.isValid())
 	{
 		if (multi)
@@ -381,13 +403,16 @@ void SpriteBatch::setBufferSize(int newsize)
 	// realloc may have freed the previous address even if GPU allocation fails.
 	vertex_data = (uint8 *) new_vertex_data;
 
-	auto gfx = Module::getInstance<graphics::Graphics>(Module::M_GRAPHICS);
-	Buffer::Settings settings(array_buf->getUsageFlags(), array_buf->getDataUsage());
-	auto decl = Buffer::getCommonFormatDeclaration(vertex_format);
+	if (array_buf)
+	{
+		auto gfx = Module::getInstance<graphics::Graphics>(Module::M_GRAPHICS);
+		Buffer::Settings settings(array_buf->getUsageFlags(), array_buf->getDataUsage());
+		auto decl = Buffer::getCommonFormatDeclaration(vertex_format);
 
-	StrongRef<Buffer> newBuffer(gfx->newBuffer(settings, decl, nullptr, vertex_size, 0), Acquire::NORETAIN);
-	newBuffer->fill(0, vertex_stride * 4 * new_next, new_vertex_data);
-	array_buf = newBuffer;
+		StrongRef<Buffer> newBuffer(gfx->newBuffer(settings, decl, nullptr, vertex_size, 0), Acquire::NORETAIN);
+		newBuffer->fill(0, vertex_stride * 4 * new_next, new_vertex_data);
+		array_buf = newBuffer;
+	}
 
 	size = newsize;
 	next = new_next;
@@ -465,7 +490,8 @@ void SpriteBatch::updateVertexAttributes(Graphics *gfx)
 	VertexAttributes attributes;
 	BufferBindings &buffers = bufferBindings;
 
-	buffers.set(0, array_buf, 0);
+	if (array_buf)
+		buffers.set(0, array_buf, 0);
 	attributes.setCommonFormat(vertex_format, 0);
 	if (multi && multi->customAttributes)
 		attributes.set(ATTRIB_TEXCOORD, DATAFORMAT_FLOAT_VEC2, offsetof(XYf_STPf_RGBAub, s), 0);

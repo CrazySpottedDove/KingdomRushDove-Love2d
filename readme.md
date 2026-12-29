@@ -51,6 +51,14 @@ end
 
 在游戏的 `all/render_utils.lua` 中接入时，图集变化只需更新当前纹理并传给 `add`，不再为每次图集变化调用 `draw` 和 `clear`。使用 `dist/linux/bin/love testing/dove/multisprite --renderers opengl` 验证绘制结果和调用次数，也可指定 `vulkan`。
 
+### Vulkan 顶点上传与 Android 支持
+
+每帧重建的批次建议显式传 `"stream"`。Vulkan 后端为单纹理、数组纹理和多纹理批次共享一块按帧轮换的顶点缓冲区。`flush()` 或首次绘制时只复制已添加的精灵，重复绘制未修改的批次会复用当前帧的切片。修改后重新绘制会追加一个完整快照，因此较少变化、跨帧复用的大批次宜保留 `"dynamic"` 或 `"static"`。调用方无需改变上传或绘制的顺序。
+
+Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 并通过引擎的设备检查。默认配置下，无法创建 Vulkan 后端时引擎会尝试 OpenGL ES。两个后端都支持多纹理接口，着色器使用 8 个常量采样器下标。OpenGL ES 保留自己的缓冲区上传方式。可用 `love.graphics.getRendererInfo()` 确认实际后端。
+
+用调试启动器打开打包为 `.love` 的 [SpriteBatch 自检](testing/dove/multisprite/main.lua)，可以在手机屏幕查看后端、GPU、像素和分批测试结果。若要单独测 GLES，在测试包的 `conf.lua` 内设置 `t.graphics.renderers = {"opengl"}`。
+
 ## 同步官方更新
 
 本项目从 Dove 定制提交 `640dba246` 起步，初始分叉点为 `5670df13b`。合并提交 `435a8b977` 已纳入官方 main 至 `cd273035e`。Android 外壳来自原工程 `476ccee9` 及本地构建参数，保留了安卓排序库，移除了本地签名配置。物理、手柄、视频模块沿用原来的裁剪设置。

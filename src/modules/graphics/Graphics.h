@@ -915,6 +915,10 @@ public:
 	void flushBatchedDraws();
 	BatchedVertexData requestBatchedDraw(const BatchedDrawCommand &command);
 
+	// Zero means this backend uses persistent SpriteBatch buffers.
+	uint64 getSpriteStreamGeneration() const { return spriteStreamGeneration; }
+	uint64 uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings);
+
 	static void flushBatchedDrawsGlobal();
 
 	Texture *getTemporaryTexture(PixelFormat format, int w, int h, int samples);
@@ -1093,6 +1097,8 @@ protected:
 	std::vector<StrongRef<GraphicsReadback>> pendingReadbacks;
 
 	BatchedDrawState batchedDrawState;
+	StrongRef<StreamBuffer> spriteStream;
+	uint64 spriteStreamGeneration = 0;
 
 	std::vector<Matrix4> transformStack;
 	Matrix4 deviceProjectionMatrix;

@@ -228,6 +228,7 @@ Graphics::Graphics()
 
 Graphics::~Graphics()
 {
+	spriteStream.set(nullptr);
 	defaultVertexBuffer.set(nullptr);
 	localUniformBuffer.set(nullptr);
 
@@ -880,6 +881,7 @@ void Graphics::unSetMode()
 	if (created)
 		submitGpuCommands(SUBMIT_NOPRESENT);
 
+	spriteStream.set(nullptr);
 	Volatile::unloadAll();
 
 	created = false;
@@ -1522,6 +1524,11 @@ void Graphics::beginSwapChainFrame()
 void Graphics::beginFrame()
 {
 	vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+
+	// Recycle a slice only after all draws referencing it have finished.
+	if (spriteStream)
+		spriteStream->nextFrame();
+	++spriteStreamGeneration;
 
 	for (auto &readbackCallback : readbackCallbacks.at(currentFrame))
 		readbackCallback();

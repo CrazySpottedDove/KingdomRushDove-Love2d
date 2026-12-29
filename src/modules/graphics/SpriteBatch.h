@@ -155,6 +155,7 @@ private:
 	BufferBindings bufferBindings;
 
 	StrongRef<love::graphics::Buffer> array_buf;
+	uint64 streamGeneration = 0;
 	uint8 *vertex_data;
 
 	Range modified_sprites;
