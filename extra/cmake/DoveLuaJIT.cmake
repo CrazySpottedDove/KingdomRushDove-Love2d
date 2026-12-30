@@ -23,13 +23,24 @@ set(lj_prepare
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${lj_source}/src" "${lj_dir}/src"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${lj_source}/dynasm" "${lj_dir}/dynasm"
     COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/dove.relver" "${lj_dir}/.relver")
+option(DOVE_ASYNC_JIT "Build the experimental Windows x64 Dev side trace assembler" OFF)
+set(lj_patches)
 if(NOT DOVE_PLAYER)
-    set(lj_patch "${love_SOURCE_DIR}/dependencies/luajit-dev.patch")
+    list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-dev.patch")
+endif()
+if(DOVE_ASYNC_JIT)
+    if(DOVE_PLAYER OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+       NOT CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+        message(FATAL_ERROR "DOVE_ASYNC_JIT requires a Windows x64 MSVC Dev build")
+    endif()
+    list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-async.patch")
+endif()
+foreach(lj_patch IN LISTS lj_patches)
     list(APPEND lj_inputs "${lj_patch}")
     list(APPEND lj_prepare COMMAND "${CMAKE_COMMAND}" -E env
         "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
         "${GIT_EXECUTABLE}" -C "${lj_dir}" apply --ignore-space-change "${lj_patch}")
-endif()
+endforeach()
 
 # Public headers are also needed by the launchers. Only liblove links the VM.
 target_include_directories(lovedep::Lua INTERFACE "${lj_source}/src")

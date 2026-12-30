@@ -1,0 +1,576 @@
+diff --git a/src/lib_jit.c b/src/lib_jit.c
+index b38781a..48ada08 100644
+--- a/src/lib_jit.c
++++ b/src/lib_jit.c
+@@ -127,6 +127,7 @@ LJLIB_CF(jit_attach)
+ #else
+   GCfunc *fn = lj_lib_checkfunc(L, 1);
+   GCstr *s = lj_lib_optstr(L, 2);
++  lj_dove_cancel(L2J(L));
+   luaL_findtable(L, LUA_REGISTRYINDEX, LJ_VMEVENTS_REGKEY, LJ_VMEVENTS_HSIZE);
+   if (s) {  /* Attach to given event. */
+     const uint8_t *p = (const uint8_t *)strdata(s);
+@@ -193,6 +194,11 @@ LJLIB_CF(jit_dovegc)
+   return 11;
+ }
+ 
++LJLIB_CF(jit_doveasync)
++{
++  return lj_dove_control(L);
++}
++
+ LJLIB_PUSH(top-5) LJLIB_SET(os)
+ LJLIB_PUSH(top-4) LJLIB_SET(arch)
+ LJLIB_PUSH(top-3) LJLIB_SET(version_num)
+diff --git a/src/lj_api.c b/src/lj_api.c
+index e9fc25b..572d763 100644
+--- a/src/lj_api.c
++++ b/src/lj_api.c
+@@ -939,6 +939,7 @@ LUA_API void lua_upvaluejoin(lua_State *L, int idx1, int n1, int idx2, int n2)
+   lj_checkapi(isluafunc(fn2), "stack slot %d is not a Lua function", idx2);
+   lj_checkapi((uint32_t)n1 < fn1->l.nupvalues, "bad upvalue %d", n1+1);
+   lj_checkapi((uint32_t)n2 < fn2->l.nupvalues, "bad upvalue %d", n2+1);
++  lj_dove_cancel(L2J(L));
+   setgcrefr(fn1->l.uvptr[n1], fn2->l.uvptr[n2]);
+   lj_gc_objbarrier(L, fn1, gcref(fn1->l.uvptr[n1]));
+ }
+diff --git a/src/lj_asm.c b/src/lj_asm.c
+index 0e888c2..d8558e0 100644
+--- a/src/lj_asm.c
++++ b/src/lj_asm.c
+@@ -35,6 +35,12 @@
+ #include <stdio.h>
+ #endif
+ 
++/* Generated instructions must address the VM that will run them. */
++#pragma push_macro("J2GG")
++#undef J2GG
++#define ASM_OWNER(j) ((j)->owner ? (j)->owner : (j))
++#define J2GG(j) ((GG_State *)((char *)ASM_OWNER(j) - GG_OFS(J)))
++
+ /* -- Assembler state and common macros ----------------------------------- */
+ 
+ /* Assembler state. */
+@@ -140,6 +146,7 @@ typedef struct ASMState {
+ 
+ static LJ_NORET LJ_NOINLINE void asm_mclimit(ASMState *as)
+ {
++  if (as->J->owner) lj_dove_reject(as->J);
+   lj_mcode_limiterr(as->J, (size_t)(as->mctop - as->mcp + 4*MCLIM_REDZONE));
+ }
+ 
+@@ -724,6 +731,7 @@ static Reg ra_alloc1(ASMState *as, IRRef ref, RegSet allow)
+ static void ra_addrename(ASMState *as, Reg down, IRRef ref, SnapNo snapno)
+ {
+   IRRef ren;
++  if (as->J->owner) lj_dove_reject(as->J);
+   lj_ir_set(as->J, IRT(IR_RENAME, IRT_NIL), ref, snapno);
+   ren = tref_ref(lj_ir_emit(as->J));
+   as->J->cur.ir[ren].r = (uint8_t)down;
+@@ -2480,13 +2488,17 @@ void lj_asm_trace(jit_State *J, GCtrace *T)
+ 
+   /* Ensure an initialized instruction beyond the last one for HIOP checks. */
+   /* This also allows one RENAME to be added without reallocating curfinal. */
+-  as->orignins = lj_ir_nextins(J);
+-  lj_ir_nop(&J->cur.ir[as->orignins]);
++  if (J->owner) {
++    as->orignins = T->nins;
++  } else {
++    as->orignins = lj_ir_nextins(J);
++    lj_ir_nop(&J->cur.ir[as->orignins]);
++  }
+ 
+   /* Setup initial state. Copy some fields to reduce indirections. */
+   as->J = J;
+   as->T = T;
+-  J->curfinal = lj_trace_alloc(J->L, T);  /* This copies the IR, too. */
++  if (!J->owner) J->curfinal = lj_trace_alloc(J->L, T);
+   as->flags = J->flags;
+   as->loopref = J->loopref;
+   as->realign = NULL;
+@@ -2497,7 +2509,12 @@ void lj_asm_trace(jit_State *J, GCtrace *T)
+ #endif
+ 
+   /* Reserve MCode memory. */
+-  as->mctop = as->mctoporig = lj_mcode_reserve(J, &as->mcbot);
++  if (J->owner) {
++    as->mcbot = J->mcbot;
++    as->mctop = as->mctoporig = J->mctop;
++  } else {
++    as->mctop = as->mctoporig = lj_mcode_reserve(J, &as->mcbot);
++  }
+   as->mcp = as->mctop;
+   as->mclim = as->mcbot + MCLIM_REDZONE;
+   asm_setup_target(as);
+@@ -2607,6 +2624,7 @@ void lj_asm_trace(jit_State *J, GCtrace *T)
+     }
+ 
+     /* Otherwise try again with a bigger IR. */
++    if (J->owner) lj_dove_reject(J);
+     lj_trace_free(J2G(J), J->curfinal);
+     J->curfinal = NULL;  /* In case lj_trace_alloc() OOMs. */
+     J->curfinal = lj_trace_alloc(J->L, T);
+@@ -2633,6 +2651,8 @@ void lj_asm_trace(jit_State *J, GCtrace *T)
+   lj_mcode_sync(T->mcode, as->mctoporig);
+ }
+ 
++#undef ASM_OWNER
++#pragma pop_macro("J2GG")
+ #undef IR
+ 
+ #endif
+diff --git a/src/lj_asm_x86.h b/src/lj_asm_x86.h
+index f3c2238..73c6cfb 100644
+--- a/src/lj_asm_x86.h
++++ b/src/lj_asm_x86.h
+@@ -871,7 +871,7 @@ static void asm_conv(ASMState *as, IRIns *ir)
+       if (left == dest) return;  /* Avoid the XO_XORPS. */
+     } else if (LJ_32 && st == IRT_U32) {  /* U32 to FP conversion on x86. */
+       /* number = (2^52+2^51 .. u32) - (2^52+2^51) */
+-      cTValue *k = &as->J->k64[LJ_K64_TOBIT];
++      cTValue *k = &ASM_OWNER(as->J)->k64[LJ_K64_TOBIT];
+       Reg bias = ra_scratch(as, rset_exclude(RSET_FPR, dest));
+       if (irt_isfloat(ir->t))
+ 	emit_rr(as, XO_CVTSD2SS, dest, dest);
+@@ -887,7 +887,7 @@ static void asm_conv(ASMState *as, IRIns *ir)
+ 		 asm_fuseloadm(as, lref, RSET_GPR, st64);
+       if (LJ_64 && st == IRT_U64) {
+ 	MCLabel l_end = emit_label(as);
+-	cTValue *k = &as->J->k64[LJ_K64_2P64];
++	cTValue *k = &ASM_OWNER(as->J)->k64[LJ_K64_2P64];
+ 	emit_rma(as, XO_ADDSD, dest, k);  /* Add 2^64 to compensate. */
+ 	emit_sjcc(as, CC_NS, l_end);
+ 	emit_rr(as, XO_TEST, left|REX_64, left);  /* Check if u64 >= 2^63. */
+@@ -915,9 +915,9 @@ static void asm_conv(ASMState *as, IRIns *ir)
+ 	  emit_gri(as, XG_ARITHi(XOg_ADD), dest, (int32_t)0x80000000);
+ 	emit_rr(as, op, dest|REX_64, tmp);
+ 	if (st == IRT_NUM)
+-	  emit_rma(as, XO_ADDSD, tmp, &as->J->k64[LJ_K64_M2P64_31]);
++	  emit_rma(as, XO_ADDSD, tmp, &ASM_OWNER(as->J)->k64[LJ_K64_M2P64_31]);
+ 	else
+-	  emit_rma(as, XO_ADDSS, tmp, &as->J->k32[LJ_K32_M2P64_31]);
++	  emit_rma(as, XO_ADDSS, tmp, &ASM_OWNER(as->J)->k32[LJ_K32_M2P64_31]);
+ 	emit_sjcc(as, CC_NS, l_end);
+ 	emit_rr(as, XO_TEST, dest|REX_64, dest);  /* Check if dest negative. */
+ 	emit_rr(as, op, dest|REX_64, tmp);
+@@ -1002,7 +1002,7 @@ static void asm_conv_fp_int64(ASMState *as, IRIns *ir)
+   if (((ir-1)->op2 & IRCONV_SRCMASK) == IRT_U64) {
+     /* For inputs in [2^63,2^64-1] add 2^64 to compensate. */
+     MCLabel l_end = emit_label(as);
+-    emit_rma(as, XO_FADDq, XOg_FADDq, &as->J->k64[LJ_K64_2P64]);
++    emit_rma(as, XO_FADDq, XOg_FADDq, &ASM_OWNER(as->J)->k64[LJ_K64_2P64]);
+     emit_sjcc(as, CC_NS, l_end);
+     emit_rr(as, XO_TEST, hi, hi);  /* Check if u64 >= 2^63. */
+   } else {
+@@ -1042,7 +1042,7 @@ static void asm_conv_int64_fp(ASMState *as, IRIns *ir)
+       emit_rmro(as, XO_FISTTPq, XOg_FISTTPq, RID_ESP, 0);
+     else
+       emit_rmro(as, XO_FISTPq, XOg_FISTPq, RID_ESP, 0);
+-    emit_rma(as, XO_FADDq, XOg_FADDq, &as->J->k64[LJ_K64_M2P64]);
++    emit_rma(as, XO_FADDq, XOg_FADDq, &ASM_OWNER(as->J)->k64[LJ_K64_M2P64]);
+     emit_sjcc(as, CC_NS, l_pop);
+     emit_rr(as, XO_TEST, hi, hi);  /* Check if out-of-range (2^63). */
+   }
+diff --git a/src/lj_dispatch.c b/src/lj_dispatch.c
+index 7860831..a66e734 100644
+--- a/src/lj_dispatch.c
++++ b/src/lj_dispatch.c
+@@ -246,6 +246,7 @@ int luaJIT_setmode(lua_State *L, int idx, int mode)
+ {
+   global_State *g = G(L);
+   int mm = mode & LUAJIT_MODE_MASK;
++  lj_dove_cancel(G2J(g));
+   lj_trace_abort(g);  /* Abort recording on any state change. */
+   /* Avoid pulling the rug from under our own feet. */
+   if ((g->hookmask & HOOK_GC))
+diff --git a/src/lj_dove_async.h b/src/lj_dove_async.h
+new file mode 100644
+index 0000000..d513562
+--- /dev/null
++++ b/src/lj_dove_async.h
+@@ -0,0 +1,237 @@
++/* Dev experiment, Windows x64. One outstanding side trace per VM.
++** Recording is suspended while the worker borrows the scratch IR/snapshots.
++** The interpreter and published traces remain runnable. Only the VM thread
++** can allocate GC objects, publish code, patch a parent, or retire the job.
++*/
++#include <windows.h>
++#include <process.h>
++#include <setjmp.h>
++#include <stdlib.h>
++
++typedef struct DoveAsync {
++  jit_State work;
++  jmp_buf abortasm;
++  HANDLE thread, request, done;
++  DWORD pagesize;
++  int enabled, pending, stop, success, retry;
++  MCode *page;
++  uint64_t queued, installed, discarded, busy, ticks, retired, elapsed;
++} DoveAsync;
++
++static unsigned __stdcall dove_worker(void *arg)
++{
++  DoveAsync *a = (DoveAsync *)arg;
++  jit_State *W = &a->work;
++  for (;;) {
++    DWORD prot;
++    uint64_t start;
++    WaitForSingleObject(a->request, INFINITE);
++    if (a->stop) return 0;
++    start = lj_dove_ticks();
++    a->success = 0;
++    /* Never make an existing executable instruction writable. */
++    if (VirtualProtect(a->page, a->pagesize, PAGE_READWRITE, &prot)) {
++      if (!setjmp(a->abortasm)) {
++        lj_asm_trace(W, &W->cur);
++        a->success = 1;
++      }
++      if (!VirtualProtect(a->page, a->pagesize, PAGE_EXECUTE_READ, &prot) ||
++          !FlushInstructionCache(GetCurrentProcess(), a->page, a->pagesize))
++        abort();
++    }
++    a->elapsed = lj_dove_ticks() - start;
++    SetEvent(a->done);
++  }
++}
++
++static void dove_destroy(DoveAsync *a)
++{
++  if (a->thread) {
++    a->stop = 1;
++    SetEvent(a->request);
++    WaitForSingleObject(a->thread, INFINITE);
++    CloseHandle(a->thread);
++  }
++  if (a->request) CloseHandle(a->request);
++  if (a->done) CloseHandle(a->done);
++  free(a);
++}
++
++static int dove_enable(jit_State *J)
++{
++  DoveAsync *a = J->async;
++  if (!a) {
++    SYSTEM_INFO si;
++    a = (DoveAsync *)calloc(1, sizeof(*a));
++    if (!a) return 0;
++    GetSystemInfo(&si);
++    a->pagesize = si.dwPageSize;
++    a->work.owner = J;
++    a->work.async = a;
++    a->request = CreateEvent(NULL, FALSE, FALSE, NULL);
++    a->done = CreateEvent(NULL, FALSE, FALSE, NULL);
++    if (a->request && a->done)
++      a->thread = (HANDLE)_beginthreadex(NULL, 0, dove_worker, a, 0, NULL);
++    if (!a->thread) { dove_destroy(a); return 0; }
++    J->async = a;
++  }
++  a->enabled = 1;
++  return 1;
++}
++
++static int dove_submit(jit_State *J)
++{
++  DoveAsync *a = J->async;
++  jit_State *W;
++  GCtrace *T = &J->cur;
++  IRRef ref;
++  uintptr_t top;
++  if (!a || !a->enabled) return 0;
++  /* No sweep may start until the borrowed references are released. */
++  if (!J->parent || !T->root || T->nins < REF_BASE + 80 ||
++      bc_op(T->startins) != BC_JMP ||
++      J2G(J)->gc.state > GCSpropagate || !J->mcarea ||
++      (J2G(J)->vmevmask & VMEVENT_MASK(LJ_VMEVENT_TRACE)) ||
++      T->link == T->traceno || !T->nsnap ||
++      T->ir[T->nins-1].o == IR_NOP || T->ir[T->nins-1].o == IR_RENAME ||
++      T->nsnap >= EXITSTUBS_PER_GROUP*LJ_MAX_EXITSTUBGR ||
++      !J->exitstubgroup[(T->nsnap-1)/EXITSTUBS_PER_GROUP])
++    return 0;
++  top = (uintptr_t)J->mctop & ~((uintptr_t)a->pagesize - 1);
++  if (top < (uintptr_t)J->mcbot + a->pagesize) return 0;
++  /* These paths may allocate cdata or inspect mutable C type metadata. */
++  for (ref = T->nk; ref < REF_TRUE; ref++) {
++    IRIns *ir = &T->ir[ref];
++    if (ir->o == IR_KINT64) return 0;
++    if (irt_is64(ir->t) && ir->o != IR_KNULL) ref++;
++  }
++  for (ref = REF_FIRST; ref < T->nins; ref++) {
++    IROp op = (IROp)T->ir[ref].o;
++    if (op == IR_CNEW || op == IR_CNEWI || op == IR_CALLXS) return 0;
++  }
++
++  if (a->retry) { a->retry = 0; return 0; }
++  W = &a->work;
++  ref = lj_ir_nextins(J);
++  lj_ir_nop(&T->ir[ref]);
++  W->curfinal = lj_trace_alloc(J->L, T);
++  T->nins = ref;
++  W->cur = *T;
++  W->flags = J->flags;
++  W->loopref = J->loopref;
++  W->parent = J->parent;
++  W->exitno = J->exitno;
++  W->ktrace = J->ktrace;
++  W->trace = J->trace;
++  memcpy(W->exitstubgroup, J->exitstubgroup, sizeof(J->exitstubgroup));
++  W->mctop = (MCode *)top;
++  W->mcbot = a->page = W->mctop - a->pagesize;
++  /* Reserve the number but hide unfinished code from jit.util. */
++  setgcrefnull(J->trace[T->traceno]);
++  a->pending = 1;
++  a->queued++;
++  SetEvent(a->request);
++  return 1;
++}
++
++static void dove_discard(jit_State *J)
++{
++  DoveAsync *a = J->async;
++  TraceNo n = J->cur.traceno;
++  lj_trace_free(J2G(J), a->work.curfinal);
++  if (n < J->freetrace) J->freetrace = n;
++  J->cur.traceno = 0;
++  a->pending = 0;
++  a->discarded++;
++}
++
++void lj_dove_cancel(jit_State *J)
++{
++  DoveAsync *a = J->async;
++  if (a && a->pending) {
++    uint64_t start = lj_dove_ticks();
++    WaitForSingleObject(a->done, INFINITE);
++    a->retired += lj_dove_ticks() - start;
++    a->ticks += a->elapsed;
++    dove_discard(J);
++  }
++}
++
++void lj_dove_close(jit_State *J)
++{
++  if (J->async) {
++    lj_dove_cancel(J);
++    dove_destroy(J->async);
++    J->async = NULL;
++  }
++}
++
++/* Called only at interpreter transitions, never on a running trace. */
++static int dove_busy(jit_State *J)
++{
++  DoveAsync *a = J->async;
++  jit_State *W;
++  TraceNo parent;
++  ExitNo exitno;
++  uint64_t start;
++  if (!a || !a->pending) return 0;
++  if (WaitForSingleObject(a->done, 0) != WAIT_OBJECT_0) {
++    a->busy++;
++    return 1;
++  }
++  start = lj_dove_ticks();
++  a->ticks += a->elapsed;
++  W = &a->work;
++  if (!a->success || !traceref(J, W->parent) ||
++      !traceref(J, W->cur.root) ||
++      (J2G(J)->vmevmask & VMEVENT_MASK(LJ_VMEVENT_TRACE))) {
++    dove_discard(J);
++    a->retry = 1;
++  } else {
++    parent = J->parent;
++    exitno = J->exitno;
++    J->parent = W->parent;
++    J->exitno = W->exitno;
++    J->cur = W->cur;
++    J->curfinal = W->curfinal;
++    a->pending = 0;
++    trace_stop(J);
++    /* Bottom-of-page constants belong to the published trace too. */
++    if (W->mcbot != a->page) J->mctop = a->page;
++    J->parent = parent;
++    J->exitno = exitno;
++    a->installed++;
++  }
++  a->retired += lj_dove_ticks() - start;
++  if (J2G(J)->dove.enabled) J2G(J)->dove.trace += lj_dove_ticks() - start;
++  return 0;
++}
++
++void lj_dove_reject(jit_State *J)
++{
++  longjmp(J->async->abortasm, 1);
++}
++
++int lj_dove_control(lua_State *L)
++{
++  jit_State *J = L2J(L);
++  DoveAsync *a = J->async;
++  if (lua_gettop(L)) {
++    if (lua_toboolean(L, 1)) {
++      lua_pushboolean(L, dove_enable(J));
++    } else {
++      lj_dove_cancel(J);
++      if (a) a->enabled = 0;
++      lua_pushboolean(L, 0);
++    }
++    return 1;
++  }
++  if (!a) return 0;
++  lua_pushnumber(L, (lua_Number)a->queued);
++  lua_pushnumber(L, (lua_Number)a->installed);
++  lua_pushnumber(L, (lua_Number)a->discarded);
++  lua_pushnumber(L, (lua_Number)a->busy);
++  lua_pushnumber(L, (lua_Number)a->ticks * 1000 / lj_dove_frequency());
++  lua_pushnumber(L, (lua_Number)a->retired * 1000 / lj_dove_frequency());
++  return 6;
++}
+diff --git a/src/lj_gc.c b/src/lj_gc.c
+index a001bdd..d2c4c20 100644
+--- a/src/lj_gc.c
++++ b/src/lj_gc.c
+@@ -704,6 +704,7 @@ static size_t gc_onestep(lua_State *L)
+   case GCSatomic:
+     if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
+       return LJ_MAX_MEM;
++    lj_dove_cancel(G2J(g));
+     if (g->dove.enabled) {
+       uint64_t start = lj_dove_ticks();
+       atomic(g, L);
+@@ -843,6 +844,7 @@ void lj_gc_fullgc(lua_State *L)
+   uint64_t start = G(L)->dove.enabled ? lj_dove_ticks() : 0;
+   global_State *g = G(L);
+   int32_t ostate = g->vmstate;
++  lj_dove_cancel(G2J(g));
+   setvmstate(g, GC);
+   if (g->gc.state <= GCSatomic) {  /* Caught somewhere in the middle. */
+     setmref(g->gc.sweep, &g->gc.root);  /* Sweep everything (preserving it). */
+diff --git a/src/lj_jit.h b/src/lj_jit.h
+index 05a8e9b..9d274b3 100644
+--- a/src/lj_jit.h
++++ b/src/lj_jit.h
+@@ -522,6 +522,8 @@ typedef struct jit_State {
+   BCLine prev_line;	/* Previous line. */
+   int prof_mode;	/* Profiling mode: 0, 'f', 'l'. */
+ #endif
++  struct jit_State *owner;  /* Only set on the assembler thread. */
++  struct DoveAsync *async;
+ } jit_State;
+ 
+ #ifdef LUA_USE_ASSERT
+diff --git a/src/lj_state.c b/src/lj_state.c
+index fb6d41a..fd1132c 100644
+--- a/src/lj_state.c
++++ b/src/lj_state.c
+@@ -209,6 +209,7 @@ static void close_state(lua_State *L)
+ {
+   global_State *g = G(L);
+   lj_func_closeuv(L, tvref(L->stack));
++  lj_dove_close(G2J(g));
+   lj_gc_freeall(g);
+   lj_assertG(gcref(g->gc.root) == obj2gco(L),
+ 	     "main thread is not first GC object");
+@@ -330,6 +331,7 @@ LUA_API void lua_close(lua_State *L)
+ #if LJ_HASPROFILE
+   luaJIT_profile_stop(L);
+ #endif
++  lj_dove_cancel(G2J(g));
+   setgcrefnull(g->cur_L);
+   lj_func_closeuv(L, tvref(L->stack));
+   lj_gc_separateudata(g, 1);  /* Separate udata which have GC metamethods. */
+diff --git a/src/lj_trace.c b/src/lj_trace.c
+index fcde3b4..b8283a2 100644
+--- a/src/lj_trace.c
++++ b/src/lj_trace.c
+@@ -38,6 +38,7 @@
+ void lj_trace_err(jit_State *J, TraceError e)
+ {
+   setnilV(&J->errinfo);  /* No error info. */
++  if (J->owner) lj_dove_reject(J);
+   setintV(J->L->top++, (int32_t)e);
+   lj_err_throw(J->L, LUA_ERRRUN);
+ }
+@@ -45,6 +46,7 @@ void lj_trace_err(jit_State *J, TraceError e)
+ /* Synchronous abort with error message and error info. */
+ void lj_trace_err_info(jit_State *J, TraceError e)
+ {
++  if (J->owner) lj_dove_reject(J);
+   setintV(J->L->top++, (int32_t)e);
+   lj_err_throw(J->L, LUA_ERRRUN);
+ }
+@@ -280,6 +282,7 @@ int lj_trace_flushall(lua_State *L)
+   uint64_t start = G(L)->dove.enabled ? lj_dove_ticks() : 0;
+   if ((J2G(J)->hookmask & HOOK_GC))
+     return 1;
++  lj_dove_cancel(J);
+   if (G(L)->dove.enabled) G(L)->dove.flushed++;
+   for (i = (ptrdiff_t)J->sizetrace-1; i > 0; i--) {
+     GCtrace *T = traceref(J, i);
+@@ -583,6 +586,8 @@ static void trace_assemble(jit_State *J)
+   if (start) p->publish += lj_dove_ticks() - start;
+ }
+ 
++#include "lj_dove_async.h"
++
+ /* Start a new root trace for down-recursion. */
+ static int trace_downrec(jit_State *J)
+ {
+@@ -760,7 +765,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+ 
+     case LJ_TRACE_ASM:
+       setvmstate(J2G(J), ASM);
+-      trace_assemble(J);
++      if (!dove_submit(J)) trace_assemble(J);
+       setvmstate(J2G(J), INTERP);
+       J->state = LJ_TRACE_IDLE;
+       lj_dispatch_update(J2G(J));
+@@ -809,7 +814,7 @@ void LJ_FASTCALL lj_trace_hot(jit_State *J, const BCIns *pc)
+   hotcount_set(J2GG(J), pc, J->param[JIT_P_hotloop]*HOTCOUNT_LOOP);
+   /* Only start a new trace if not recording or inside __gc call or vmevent. */
+   if (J->state == LJ_TRACE_IDLE &&
+-      !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT))) {
++      !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT)) && !dove_busy(J)) {
+     J->parent = 0;  /* Root trace. */
+     J->exitno = 0;
+     J->state = LJ_TRACE_START;
+@@ -826,6 +831,11 @@ static void trace_hotside(jit_State *J, const BCIns *pc)
+       isluafunc(curr_func(J->L)) &&
+       snap->count != SNAPCOUNT_DONE &&
+       ++snap->count >= J->param[JIT_P_hotexit]) {
++    if (J->async && J->async->pending) {
++      snap->count--;  /* Retry this hot exit if the worker is still busy. */
++      if (dove_busy(J) || snap->count == SNAPCOUNT_DONE) return;
++      snap->count++;
++    }
+     lj_assertJ(J->state == LJ_TRACE_IDLE, "hot side exit while recording");
+     /* J->parent is non-zero for a side trace. */
+     J->state = LJ_TRACE_START;
+@@ -838,7 +848,7 @@ void LJ_FASTCALL lj_trace_stitch(jit_State *J, const BCIns *pc)
+ {
+   /* Only start a new trace if not recording or inside __gc call or vmevent. */
+   if (J->state == LJ_TRACE_IDLE &&
+-      !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT))) {
++      !(J2G(J)->hookmask & (HOOK_GC|HOOK_VMEVENT)) && !dove_busy(J)) {
+     J->parent = 0;  /* Have to treat it like a root trace. */
+     /* J->exitno is set to the invoking trace. */
+     J->state = LJ_TRACE_START;
+diff --git a/src/lj_trace.h b/src/lj_trace.h
+index ff2c761..5e6fd1f 100644
+--- a/src/lj_trace.h
++++ b/src/lj_trace.h
+@@ -22,6 +22,14 @@ typedef enum {
+ LJ_FUNC_NORET void lj_trace_err(jit_State *J, TraceError e);
+ LJ_FUNC_NORET void lj_trace_err_info(jit_State *J, TraceError e);
+ 
++#if !LJ_TARGET_WINDOWS || !LJ_TARGET_X64 || !LJ_GC64 || !LUAJIT_SECURITY_MCODE || defined(LUAJIT_RANDOM_RA) || defined(LUA_USE_ASSERT)
++#error Unsupported Dove async JIT configuration
++#endif
++LJ_FUNC void lj_dove_cancel(jit_State *J);
++LJ_FUNC void lj_dove_close(jit_State *J);
++LJ_FUNC_NORET void lj_dove_reject(jit_State *J);
++LJ_FUNC int lj_dove_control(lua_State *L);
++
+ /* Trace management. */
+ LJ_FUNC GCtrace * LJ_FASTCALL lj_trace_alloc(lua_State *L, GCtrace *T);
+ LJ_FUNC void LJ_FASTCALL lj_trace_free(global_State *g, GCtrace *T);

@@ -8,4 +8,5 @@
 /platform/android/gradlew text eol=lf
 /platform/android/gradlew.bat text eol=crlf
 /dependencies/luajit-dev.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+/dependencies/luajit-async.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 /license.txt whitespace=cr-at-eol
