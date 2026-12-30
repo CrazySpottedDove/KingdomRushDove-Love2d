@@ -40,7 +40,7 @@ P_BUILD_TYPES = {
     "prebuilt_static": re.compile(r"include\s*\$[\(\{]PREBUILT_STATIC_LIBRARY[\)\}]\s*", re.MULTILINE),
 }
 
-substitute_love_with_luajit = True
+substitute_love_with_liblove = True
 
 
 def transform_makefile(mk: str):
@@ -281,8 +281,8 @@ class SerializedMakefile:
         self.export_link_library_options = export_ldflags.other
         self.export_link_libraries = list(filter(None, export_link_libraries))
         if compatsubst:
-            self.link_libraries = list(map(lambda x: "luajit" if x == "love" else x, self.link_libraries))
-            self.export_link_libraries = list(map(lambda x: "luajit" if x == "love" else x, self.export_link_libraries))
+            self.link_libraries = list(map(lambda x: "liblove" if x in ("love", "luajit") else x, self.link_libraries))
+            self.export_link_libraries = list(map(lambda x: "liblove" if x in ("love", "luajit") else x, self.export_link_libraries))
 
     def __iter__(self):
         yield "name", self.name,
@@ -316,7 +316,7 @@ class SerializedMakefile:
 def convert_to_serialized(mk: list[str], target_vars: dict[str, str]):
     result = []  # type: list[SerializedMakefile]
     for mks in mk:
-        result.append(SerializedMakefile(mks, substitute_love_with_luajit))
+        result.append(SerializedMakefile(mks, substitute_love_with_liblove))
     return result
 
 
@@ -458,7 +458,7 @@ if __name__ == "__main__":
     convert_parser = subparser.add_parser("convert")
     convert_parser.add_argument("--arch", type=str, help="Target architecture", default="cmake")
     convert_parser.add_argument("--api", type=int, help="Minimum Android API level", default=0)
-    convert_parser.add_argument("--no-compat", action="store_true", help='Don\'t change "love" to "luajit" target.')
+    convert_parser.add_argument("--no-compat", action="store_true", help='Don\'t change "love" to "liblove" target.')
     convert_parser.add_argument("project", type=str, help="Project name")
     convert_parser.add_argument("input", type=str, help="Android.mk")
     # JSON dump subparser
@@ -471,7 +471,7 @@ if __name__ == "__main__":
     # Check command
     if args.command == "convert":
         if args.no_compat:
-            substitute_love_with_luajit = False
+            substitute_love_with_liblove = False
         target_vars = create_target_vars(args.input, args.arch, args.api)
         with open(args.input, "r", encoding="UTF-8") as f:
             projects = separate_makefiles(f.read())

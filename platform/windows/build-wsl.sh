@@ -30,8 +30,10 @@ git -C dependencies/LuaJIT log -1 --format=%ct > "$cache/dependencies/LuaJIT/.re
 if [[ ${2:-} == --release ]]; then
     mkdir -p dist/release
     cp "$cache/dist/release/windows.zip" dist/release/
+    rm -f dist/release/windows/lua51.dll
     python3 -m zipfile -e dist/release/windows.zip dist/release/windows
 else
     mkdir -p dist/windows
+    rm -f dist/windows/lua51.dll
     cp -r "$cache/dist/windows/." dist/windows/
 fi

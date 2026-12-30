@@ -89,7 +89,6 @@ public class GameActivity extends SDLActivity {
             "SDL3",
             "oboe",
             "openal",
-            "luajit",
             "liblove",
             "love",
         };

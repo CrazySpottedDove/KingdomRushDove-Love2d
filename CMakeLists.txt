@@ -155,13 +155,6 @@ if(MEGA)
 		${MEGA_OPENAL}
 	)
 
-	# LOVE_EXTRA_DLLS are non-runtime DLLs which should be bundled with the
-	# love binary in installers, etc. It's only needed for external
-	# (non-CMake) targets, i.e. LuaJIT.
-	if(NOT DEFINED LOVE_EXTRA_DLLS)
-		set(LOVE_EXTRA_DLLS)
-	endif()
-
 	target_link_libraries(lovedep::SDL INTERFACE ${MEGA_SDL3})
 	target_link_libraries(lovedep::Freetype INTERFACE ${MEGA_FREETYPE})
 	target_link_libraries(lovedep::Harfbuzz INTERFACE ${MEGA_HARFBUZZ})
@@ -172,16 +165,7 @@ if(MEGA)
 	target_link_libraries(lovedep::Ogg INTERFACE ${MEGA_LIBOGG})
 	target_link_libraries(lovedep::Zlib INTERFACE ${MEGA_ZLIB})
 
-	if(LOVE_JIT)
-		target_include_directories(lovedep::Lua INTERFACE ${MEGA_LUAJIT_INCLUDE})
-		target_link_libraries(lovedep::Lua INTERFACE ${MEGA_LUAJIT_LIB})
-		set(LOVE_EXTRA_DLLS ${LOVE_EXTRA_DLLS} ${MEGA_LUAJIT_DLL})
-		set(LOVE_EXTRA_DEPENDECIES dove_luajit)
-		set(LOVE_MOVE_DLLS
-			${LOVE_MOVE_DLLS}
-			${MEGA_LUAJIT_DLL}
-		)
-	else()
+	if(NOT LOVE_JIT)
 		# MEGA_LUA51 is a CMake target, so includes are handled
 		# automatically.
 		target_link_libraries(lovedep::Lua INTERFACE ${MEGA_LUA51})
@@ -240,9 +224,9 @@ Please see https://github.com/love2d/megasource
 	if(LOVE_JIT)
 		if(NOT TARGET dove_luajit)
 			find_package(LuaJIT REQUIRED)
+			target_include_directories(lovedep::Lua INTERFACE ${LUAJIT_INCLUDE_DIR})
+			target_link_libraries(lovedep::Lua INTERFACE ${LUAJIT_LIBRARY})
 		endif()
-		target_include_directories(lovedep::Lua INTERFACE ${LUAJIT_INCLUDE_DIR})
-		target_link_libraries(lovedep::Lua INTERFACE ${LUAJIT_LIBRARY})
 	else()
 		find_package(Lua51 REQUIRED)
 		target_include_directories(lovedep::Lua INTERFACE ${LUA_INCLUDE_DIR})
@@ -1636,7 +1620,7 @@ target_link_libraries(love_3p_lua53 lovedep::Lua)
 # Lua HTTPS
 #
 
-add_library(love_3p_luahttps
+add_library(love_3p_luahttps STATIC
 	# These are platform-dependent but have ifdef guards to make sure they only
 	# compile on supported platforms.
 	src/libraries/luahttps/src/android/AndroidClient.cpp
@@ -1997,10 +1981,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	add_library(love_link_end INTERFACE)
 	target_link_libraries(love_link_end INTERFACE "-Wl,--end-group")
 	target_link_libraries(liblove PRIVATE "-Wl,--start-group"
-		${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES} love_link_end
+		${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES} ${DOVE_LUAJIT_ARCHIVE} love_link_end
 		PUBLIC lovedep::Lua lovedep::SDL)
 else()
-	target_link_libraries(liblove ${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES})
+	target_link_libraries(liblove PUBLIC ${LIBLOVE_DEPENDENCIES} ${LIBLOVE_LIBRARIES}
+		PRIVATE ${DOVE_LUAJIT_ARCHIVE})
 endif()
 
 if(LOVE_EXTRA_DEPENDECIES)
@@ -2025,7 +2010,7 @@ if(MSVC)
 endif()
 
 if(MSVC OR MINGW)
-	target_link_libraries(liblove
+	target_link_libraries(liblove PRIVATE
 		ws2_32${WIN32_LIB_EXT}
 		winmm${WIN32_LIB_EXT}
 		dwmapi${WIN32_LIB_EXT}
@@ -2042,7 +2027,7 @@ endif()
 #
 if(ANDROID)
 	add_library(love SHARED) # On Android, the LOVE main entrypoint needs to be compiled as shared library
-	target_link_libraries(liblove android)
+	target_link_libraries(liblove PRIVATE android)
 else()
 	add_executable(love WIN32)
 endif()

@@ -36,11 +36,11 @@
 - Windows 使用 Visual Studio 2022 的 C++ 桌面工具和 Windows SDK。在 x64 开发者命令行中使用 Ninja，普通终端使用 VS 生成器。WSL 中用 `make windows` 自动同步到 Windows 临时目录，复用编译缓存并将产物复制回来。如果 VS 未注册，用 `git config --local dove.vsDevCmd 'D:\路径\Common7\Tools\VsDevCmd.bat'` 指定入口。
 - Android 在 Linux 上使用宿主 C 编译器、GNU Make、JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
 - Android 的 `librender_sort_android.so` 由 [render_sort.c](platform/android/app/src/main/cpp/render_sort.c) 随引擎构建。同步游戏仓库的 `all/render_sort.c` 时需要保持 `ffi_sort` 的签名和结构体布局一致。CI 检查 APK 内原生库的 ZIP 对齐和 ELF 加载段对齐。
-- 嵌入的 ZIP 必须在根目录包含 `main.lua`。构建只把它复制到生成目录。附加 `--release` 或 `RELEASE=1` 生成未签名 APK，版本由 `platform/android/gradle.properties` 控制。发布签名和游戏仓库原有的打包流程独立管理。
+- 嵌入的 ZIP 必须在根目录包含 `main.lua`。构建只把它复制到生成目录。附加 `--release` 或 `RELEASE=1` 默认生成未签名 APK，版本由 `platform/android/gradle.properties` 控制。游戏打包脚本用 `python3 build.py android --release --game /path/game.love`，通过 `--version-code` 和 `--version-name` 指定版本，通过 `--signing` 传入仓库外的本机属性文件路径。该文件使用 UTF-8，包含 `storeFile`（绝对路径）、`storePassword`、`keyAlias` 和 `keyPassword`，只允许当前用户读取。
 
 ## LuaJIT
 
-三端都从 [dependencies/LuaJIT](dependencies/LuaJIT) 构建。Windows 生成 lua51.dll，Linux 随包提供 libluajit-5.1.so.2，Android 用 NDK 交叉编译 libluajit.so。更新时在子模块检出上游提交，检查开发补丁能否应用，再在本仓库提交子模块指针。构建过程只在各平台的构建目录里生成文件。
+三端都从 [dependencies/LuaJIT](dependencies/LuaJIT) 构建。LuaJIT 和 [lua-https](src/libraries/luahttps) 静态链接进引擎库（Windows 的 `love.dll`、Linux 的 `liblove-*.so` 和 Android 的 `libliblove.so`）。启动器和引擎共享同一份 Lua API，脚本直接使用 `require("ffi")` 和 `require("https")`。请配套更新启动器和引擎库，移除旧的独立 LuaJIT 和 HTTPS 库。更新时在子模块检出上游提交，检查开发补丁能否应用，再在本仓库提交子模块指针。构建过程只在各平台的构建目录里生成文件。
 
 开发版应用 [luajit-dev.patch](dependencies/luajit-dev.patch)。调用 `jit.dovestats(true)` 开启统计，`jit.dovestats()` 读数，`jit.dovestats(false)` 停止计数。计数器在同一虚拟机的协程之间共享，开关不会清零。玩家版不包含这个补丁。
 
@@ -122,7 +122,7 @@ git log --oneline HEAD..upstream/main
 git merge-tree --write-tree HEAD upstream/main
 ```
 
-`merge-tree` 只检查已提交的树。合入前先在独立分支测试三端，并用实际游戏验证插件、存档和渲染。Windows 和 Android 共用 [megasource](https://github.com/love2d/megasource) 的固定提交，单独评估其中的 SDL3 和 LuaJIT 更新。合并引擎时不会自动更新 Android 外壳。
+`merge-tree` 只检查已提交的树。合入前先在独立分支测试三端，并用实际游戏验证插件、存档和渲染。Windows 和 Android 共用 [megasource](https://github.com/love2d/megasource) 的固定提交，单独评估其中的 SDL3 更新。合并引擎时不会自动更新 Android 外壳。
 
 ## 上游说明
 

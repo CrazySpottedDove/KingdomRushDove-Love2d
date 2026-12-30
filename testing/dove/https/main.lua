@@ -4,6 +4,9 @@ function love.errorhandler(message)
 end
 
 function love.run()
+	local ffi = require("ffi")
+	ffi.cdef[[int lua_gettop(void *L);]]
+	assert(ffi.C.lua_gettop)
 	assert(package.preload.https)
 	local request = require("https").request
 	local url = assert(os.getenv("DOVE_LOCAL_TEST_URL"))

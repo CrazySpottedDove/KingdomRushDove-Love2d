@@ -31,43 +31,37 @@ if(NOT DOVE_PLAYER)
         "${GIT_EXECUTABLE}" -C "${lj_dir}" apply --ignore-space-change "${lj_patch}")
 endif()
 
+# Public headers are also needed by the launchers. Only liblove links the VM.
+target_include_directories(lovedep::Lua INTERFACE "${lj_source}/src")
 if(MSVC)
-    # megasource also declares an external project for its bundled copy.
+    # megasource installs plain Lua 5.1 even when the engine uses LuaJIT.
+    set_property(DIRECTORY "${CMAKE_BINARY_DIR}/lua51" PROPERTY EXCLUDE_FROM_ALL TRUE)
     set_property(TARGET luajit PROPERTY EXCLUDE_FROM_ALL TRUE)
-    set(MEGA_LUAJIT_INCLUDE "${lj_source}/src")
-    set(MEGA_LUAJIT_LIB "${lj_dir}/src/lua51.lib")
-    set(MEGA_LUAJIT_DLL "${lj_dir}/src/lua51.dll")
+    set(DOVE_LUAJIT_ARCHIVE "${lj_dir}/src/lua51.lib")
+    set(lj_flags "/MD")
+    if(DOVE_PLAYER)
+        string(APPEND lj_flags " /GL /Gy /Gw")
+    endif()
+    # "mixed" exports the Lua API from love.dll. Use its CRT for the CLI too.
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/dove-luajit.cmd"
-        "@echo off\nif not defined DevEnvDir call \"${MEGA_MSVC_VCVARSALL_BAT}\" ${MEGA_MSVC_VCVARSALL_BAT_ARG}\n"
-        "cd /d \"${lj_dir}/src\" || exit /b 1\nmsvcbuild.bat amalg\n")
-    set(lj_outputs "${MEGA_LUAJIT_LIB}" "${MEGA_LUAJIT_DLL}")
+        "@echo off\nsetlocal\nif not defined DevEnvDir call \"${MEGA_MSVC_VCVARSALL_BAT}\" ${MEGA_MSVC_VCVARSALL_BAT_ARG}\n"
+        "set \"CL=%CL% ${lj_flags}\"\ncd /d \"${lj_dir}/src\" || exit /b 1\n"
+        "call msvcbuild.bat amalg mixed\nif not exist luajit.exe exit /b 1\n")
     set(lj_build "${CMAKE_CURRENT_BINARY_DIR}/dove-luajit.cmd")
 else()
     find_program(lj_make NAMES gmake make REQUIRED)
-    set(lj_build "${lj_make}" -C "${lj_dir}/src" BUILDMODE=dynamic LJCORE_O=ljamalg.o)
+    set(DOVE_LUAJIT_ARCHIVE "${lj_dir}/src/libluajit.a")
+    set(lj_cc "${CMAKE_C_COMPILER}")
     if(ANDROID)
         get_filename_component(ndk_bin "${CMAKE_C_COMPILER}" DIRECTORY)
         string(REPLACE "-none-" "-" lj_triple "${CMAKE_C_COMPILER_TARGET}")
         set(lj_cc "${ndk_bin}/${lj_triple}-clang")
-        set(lj_outputs "${lj_dir}/src/libluajit.so")
-        list(APPEND lj_build HOST_CC=cc "STATIC_CC=${lj_cc}" "DYNAMIC_CC=${lj_cc} -fPIC"
-            "TARGET_LD=${lj_cc}" "TARGET_STRIP=${CMAKE_STRIP}" TARGET_SONAME=libluajit.so
-            "TARGET_SHLDFLAGS=-Wl,-z,max-page-size=16384" libluajit.so)
-        # Keep the imported target visible to Gradle's native dependency scan.
-        set_property(TARGET luajit PROPERTY IMPORTED_LOCATION "${lj_outputs}")
-        set_property(TARGET luajit PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${lj_source}/src")
-        set(MEGA_LUAJIT_INCLUDE "${lj_source}/src")
-        set(MEGA_LUAJIT_LIB luajit)
-    else()
-        set(LUAJIT_INCLUDE_DIR "${lj_source}/src")
-        set(LUAJIT_LIBRARY "${lj_dir}/src/libluajit-5.1.so.2")
-        set(lj_outputs "${LUAJIT_LIBRARY}")
-        list(APPEND lj_build LUAJIT_SO=libluajit-5.1.so.2 libluajit-5.1.so.2)
-        install(FILES "${LUAJIT_LIBRARY}" DESTINATION lib)
     endif()
+    set(lj_build "${lj_make}" -C "${lj_dir}/src" BUILDMODE=static LJCORE_O=ljamalg.o
+        HOST_CC=cc "STATIC_CC=${lj_cc} -fPIC" "TARGET_AR=${CMAKE_AR} rcs" libluajit.a)
 endif()
-add_custom_command(OUTPUT ${lj_outputs} ${lj_prepare}
+add_custom_command(OUTPUT "${DOVE_LUAJIT_ARCHIVE}" ${lj_prepare}
     COMMAND ${lj_build} DEPENDS ${lj_inputs} "${CMAKE_CURRENT_LIST_FILE}"
-    COMMENT "Building Dove LuaJIT 2.1.${lj_version}" VERBATIM)
-add_custom_target(dove_luajit DEPENDS ${lj_outputs})
+    COMMENT "Building static Dove LuaJIT 2.1.${lj_version}" VERBATIM)
+add_custom_target(dove_luajit DEPENDS "${DOVE_LUAJIT_ARCHIVE}")
 add_dependencies(lovedep::Lua dove_luajit)

@@ -18,10 +18,7 @@ android {
             cmake {
                 arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=1", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS_RELEASE=-O3 -fomit-frame-pointer -ffunction-sections -fdata-sections -flto", "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -fomit-frame-pointer -ffunction-sections -fdata-sections -flto", "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,--gc-sections -flto", "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-flto"
                 // https://issuetracker.google.com/issues/274493986
-                // Transitive shared library that's added through `add_dependencies` is not taken into
-                // account. This result in liboboe.so and libluajit.so not get included into the final
-                // APK. "love" target depends on LuaJIT, and "OpenAL" target depends on oboe::oboe
-                // (which provides liboboe.so). So, add "OpenAL" and "love" target.
+                // Keep explicit targets so AGP packages transitive libraries such as liboboe.so.
                 targets "love_android", "OpenAL", "love", "render_sort_android"
             }
         }
@@ -74,11 +71,27 @@ android {
         return modules
     }
 
+    if (project.hasProperty('krdSigning')) {
+        def keys = new Properties()
+        file(project.property('krdSigning')).withReader('UTF-8') { keys.load(it) }
+        signingConfigs {
+            release {
+                storeFile file(keys.getProperty('storeFile'))
+                storePassword keys.getProperty('storePassword')
+                keyAlias keys.getProperty('keyAlias')
+                keyPassword keys.getProperty('keyPassword')
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
         }
         release {
+            if (project.hasProperty('krdSigning')) {
+                signingConfig signingConfigs.release
+            }
             externalNativeBuild {
                 cmake {
                     arguments "-DDOVE_PLAYER=ON"

@@ -34,13 +34,13 @@ def package_player(target, build, stage):
     installed = {Path(entry) for entry in manifest.splitlines()}
     if target == "windows":
         files = [path for path in installed if path.parent == stage and path.suffix.lower() == ".dll"]
-        for dll in ("love.dll", "SDL3.dll", "lua51.dll", "OpenAL32.dll"):
+        for dll in ("love.dll", "SDL3.dll", "OpenAL32.dll"):
             if stage / dll not in files:
                 sys.exit(f"Missing player library: {dll}")
         files.append(stage / "love.exe")
     else:
         library, = (p for p in installed if p.parent == stage / "lib" and p.match("liblove-*.so"))
-        files = [stage / "bin/love", library, stage / "lib/libluajit-5.1.so.2"]
+        files = [stage / "bin/love", library]
 
     dest = output(target, True)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
@@ -84,26 +84,39 @@ def desktop(target, jobs, release):
     run("cmake", "--build", build, "--config", "Release", "--parallel", str(jobs))
     strip = ["--strip"] if release and target == "linux" else []
     run("cmake", "--install", build, "--config", "Release", *strip)
+    # Remove the previous engine's standalone VM from reused staging directories.
+    legacy = "lua51.dll" if target == "windows" else "lib/libluajit-5.1.so.2"
+    (dest / legacy).unlink(missing_ok=True)
     exe = dest / ("lovec.exe" if target == "windows" else "bin/love")
     run(exe, "--version", cwd=dest)
     if release:
         package_player(target, build, dest)
+        (output(target, True) / legacy).unlink(missing_ok=True)
 
 
-def android(game, release, jobs):
+def android(game, release, jobs, signing, version_code, version_name):
     variant = ("embed" if game else "normal") + "NoRecord"
     mode = "release" if release else "debug"
     wrapper = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
     task = "assemble" + variant[0].upper() + variant[1:] + mode.title()
     props = [f"-PkrdGame={game.resolve()}"] if game else []
+    if signing:
+        props.append(f"-PkrdSigning={signing.resolve()}")
+    if version_code is not None:
+        props.append(f"-Papp.version_code={version_code}")
+    if version_name:
+        props.append(f"-Papp.version_name={version_name}")
     run(wrapper, task, f"--max-workers={jobs}", *props, cwd=ANDROID)
     out = ANDROID / "app/build/outputs/apk" / variant / mode
     metadata = json.loads((out / "output-metadata.json").read_text(encoding="utf-8"))
     apk = out / metadata["elements"][0]["outputFile"]
     with zipfile.ZipFile(apk) as archive:
-        for name in ("love", "liblove", "SDL3", "openal", "oboe", "luajit", "c++_shared",
+        for name in ("love", "liblove", "SDL3", "openal", "oboe", "c++_shared",
                      "render_sort_android"):
             archive.getinfo(f"lib/arm64-v8a/lib{name}.so")
+        for name in archive.namelist():
+            if Path(name).name in ("libluajit.so", "liblua-https.so", "libhttps.so", "https.so"):
+                sys.exit(f"Unexpected standalone Lua library: {name}")
         if game and archive.getinfo("assets/game.love").file_size != game.stat().st_size:
             sys.exit("Unexpected game.love size in APK")
     dest = output("android", release) / apk.name
@@ -117,12 +130,17 @@ def main():
     parser.add_argument("target", choices=("setup", "linux", "windows", "android"))
     parser.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--game", type=Path, help="Embed a .love archive in the Android APK")
-    parser.add_argument("--release", action="store_true", help="Build the player runtime (unsigned on Android)")
+    parser.add_argument("--release", action="store_true", help="Build the player runtime (unsigned by default on Android)")
+    parser.add_argument("--signing", type=Path, help="Local Android release signing properties")
+    parser.add_argument("--version-code", type=int, help="Override Android versionCode")
+    parser.add_argument("--version-name", help="Override Android versionName")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("jobs must be positive")
-    if args.target != "android" and args.game:
-        parser.error("--game is only available for Android")
+    if args.target != "android" and (args.game or args.signing or args.version_code is not None or args.version_name):
+        parser.error("Game, signing and version options require Android")
+    if args.signing and (not args.release or not args.signing.is_file()):
+        parser.error("--signing requires --release and an existing properties file")
     if args.target == "setup" and args.release:
         parser.error("--release requires a build target")
     hosts = {"linux": "linux", "windows": "win32"}
@@ -141,7 +159,7 @@ def main():
             args.target != "linux" and not (MEGA / "CMakeLists.txt").is_file()):
         setup()
     if args.target == "android":
-        android(args.game, args.release, args.jobs)
+        android(args.game, args.release, args.jobs, args.signing, args.version_code, args.version_name)
     else:
         desktop(args.target, args.jobs, args.release)
 
