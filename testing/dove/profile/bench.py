@@ -107,6 +107,7 @@ def measure(game, version, engine, output, options, args):
     env = dict(os.environ, KRD_TEST_RESOLUTION=f"{args.width}x{args.height}", KRD_PROFILE="wave",
                KRD_FRAMES=str(args.frames), KRD_HUD=str(int(args.hud)), KRD_SAMPLE=str(int(args.sample)),
                KRD_MEMORY=str(args.memory), KRD_MULTIPLIER=str(args.multiplier), ALSOFT_DRIVERS="null",
+               SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0", SDL_WINDOW_ACTIVATE_WHEN_RAISED="0", SDL_FORCE_RAISEWINDOW="0",
                XDG_DATA_HOME=str(game.parent / key), XDG_CONFIG_HOME=str(game.parent / key))
     env.pop("KRD_BATCH_PROFILE", None)
     env["KRD_EVENTS"] = str(int(args.events))
