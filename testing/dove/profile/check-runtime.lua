@@ -163,6 +163,97 @@ if jit.dovescan then
 else
     assert(unpin(clean))
 end
+
+-- Check detachment, overlapping owners, and first writes after detachment.
+local function permanent()
+    local shared = {child = {}, value = vec(7, 9), label = ""}
+    local first, second = {shared}, {shared}
+    local weak = setmetatable({shared, first, second}, {__mode = "v"})
+    for i = 1, 512 do shared["atlas:" .. i] = {i} end
+    twice()
+    assert(pin(first) and pin(second))
+    twice()
+    if jit.dovepins then
+        local tables, dirty, refs, detached, swept, strings = jit.dovepins()
+        assert(tables == 516 and dirty == 0 and detached >= tables)
+        twice()
+        local _, _, r, d, s, h = jit.dovepins()
+        assert(r == refs and d == detached and s == swept and h == strings)
+    end
+    assert(unpin(first))
+    first = nil
+    twice()
+    assert(not weak[2] and shared.value.y == 9)
+    if jit.dovepins then
+        local tables, dirty, refs, _, swept = jit.dovepins()
+        assert(tables == 515 and dirty == 0)
+        repeat until gc.step(1)
+        local _, _, r, _, s = jit.dovepins()
+        assert(r == refs and s == swept)
+    end
+    shared.child.new = {v = 77}
+    twice()
+    assert(shared.child.new.v == 77)
+    if jit.dovepins then
+        local tables, dirty, refs = jit.dovepins()
+        assert(tables == 515 and dirty == 1)
+        gc.collect()
+        assert(select(3, jit.dovepins()) == refs + 1)
+    end
+    -- Force string table growth and shrinking while static keys are interned.
+    local strings = {}
+    for i = 1, 16384 do strings[i] = "temporary:" .. i end
+    strings = nil
+    twice()
+    for i = 1, 512 do assert(shared["atlas:" .. i][1] == i) end
+    assert(unpin(second))
+    if jit.dovepins then assert(jit.dovepins() == 0) end
+    return weak
+end
+local released = permanent()
+twice()
+assert(not next(released))
+
+-- Mutate a detached table during marking, then cancel marking with full GC.
+local function interrupt()
+    local root = {nested = {}}
+    assert(pin(root))
+    twice()
+    assert(not gc.step() and gc.status())
+    root.nested.v = {11}
+    twice()
+    assert(root.nested.v[1] == 11)
+    setmetatable(root, {__index = {n = 9}})
+    repeat until gc.step(1)
+    twice()
+    assert(root.n == 9 and unpin(root))
+end
+interrupt()
+
+-- Transfer a dirty table twice. The old values must stay alive until the
+-- last unpin, even if a finalizer is registered after detachment.
+local function ownership()
+    local count = 0
+    local function finish() count = count + 1 end
+    local shared = {ffi.gc(ffi.new("int[1]"), finish), ffi.new("int[1]")}
+    local a, b, c = {shared}, {shared}, {shared}
+    assert(pin(a) and pin(b) and pin(c))
+    twice()
+    ffi.gc(shared[2], finish)
+    shared[1], shared[2] = {42}, nil
+    twice()
+    assert(unpin(a))
+    twice()
+    assert(unpin(b))
+    twice()
+    assert(count == 0 and shared[1][1] == 42)
+    assert(unpin(c))
+    return function() return count end
+end
+local finalized = ownership()
+twice()
+assert(finalized() == 2)
+
 -- Only net growth since the last completed cycle can start idle work.
 local function idle()
     local padding = ffi.new("uint8_t[?]", 512*1024)
