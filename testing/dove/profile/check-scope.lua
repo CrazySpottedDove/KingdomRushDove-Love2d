@@ -62,4 +62,18 @@ assert(not pcall(clone, cycle, fallback))
 assert(not pcall(clone, src, function() error("callback") end))
 local stop = jit.doveclock()
 assert(jit.dovestats(false) > 0 and stop > 0)
-print("Dev GC labels and template cloning OK")
+
+-- Exhaust a small cache with independent bytecode prototypes.
+jit.flush()
+jit.opt.start("maxtrace=8", "hotloop=2")
+jit.dovestats(true)
+local limit, code, roots, sides, stitched = jit.dovetraces()
+local compiled, _, flushed = select(7, jit.dovestats())
+for i = 1, 96 do
+    assert(loadstring("local n=0 for j=1,20 do n=n+j end return n+" .. i))()
+end
+local done, _, count = select(7, jit.dovestats(false))
+local l, c, r, s, t = jit.dovetraces()
+assert(l > limit and c == code and count - flushed == l - limit)
+assert(done - compiled == r - roots + s - sides + t - stitched)
+print("Dev GC labels, template cloning and trace counters OK")

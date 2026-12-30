@@ -15,7 +15,7 @@ fi
 
 devcmd=$(git config --local --get dove.vsDevCmd || true)
 echo "Windows build directory: $cache"
-tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource dependencies/LuaJIT dependencies/luajit-dev.patch |
+tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource dependencies/LuaJIT dependencies/luajit-*.patch |
     (cd "$cache" && tar.exe -xf -)
 git -C dependencies/LuaJIT log -1 --format=%ct > "$cache/dependencies/LuaJIT/.relver"
 

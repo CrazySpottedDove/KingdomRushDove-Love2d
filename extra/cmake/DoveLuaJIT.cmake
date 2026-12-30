@@ -24,7 +24,7 @@ set(lj_prepare
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${lj_source}/dynasm" "${lj_dir}/dynasm"
     COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/dove.relver" "${lj_dir}/.relver")
 option(DOVE_ASYNC_JIT "Build the experimental Windows x64 Dev side trace assembler" OFF)
-set(lj_patches)
+set(lj_patches "${love_SOURCE_DIR}/dependencies/luajit-runtime.patch")
 if(NOT DOVE_PLAYER)
     list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-dev.patch")
 endif()

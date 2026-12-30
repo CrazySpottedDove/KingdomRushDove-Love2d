@@ -1,8 +1,8 @@
 diff --git a/src/lib_jit.c b/src/lib_jit.c
-index 1b74d95..0b94a5a 100644
+index 1b74d95..25d1222 100644
 --- a/src/lib_jit.c
 +++ b/src/lib_jit.c
-@@ -148,6 +148,92 @@ LJLIB_CF(jit_attach)
+@@ -148,6 +148,104 @@ LJLIB_CF(jit_attach)
    return 0;
  }
  
@@ -23,6 +23,18 @@ index 1b74d95..0b94a5a 100644
 +  lua_pushnumber(L, (lua_Number)p->full);
 +  lua_pushnumber(L, (lua_Number)lj_dove_frequency());
 +  return 11;
++}
++
++/* Classify automatic cache flushes and installed trace kinds. */
++LJLIB_CF(jit_dovetraces)
++{
++  DoveStats *p = &G(L)->dove;
++  lua_pushnumber(L, (lua_Number)p->trace_limit);
++  lua_pushnumber(L, (lua_Number)p->mcode_limit);
++  lua_pushnumber(L, (lua_Number)p->roots);
++  lua_pushnumber(L, (lua_Number)p->sides);
++  lua_pushnumber(L, (lua_Number)p->stitches);
++  return 5;
 +}
 +
 +/* Successful foreground assemblies, publication and whole-cache flushes. */
@@ -95,82 +107,8 @@ index 1b74d95..0b94a5a 100644
  LJLIB_PUSH(top-5) LJLIB_SET(os)
  LJLIB_PUSH(top-4) LJLIB_SET(arch)
  LJLIB_PUSH(top-3) LJLIB_SET(version_num)
-diff --git a/src/lib_table.c b/src/lib_table.c
-index d159360..cedb7f2 100644
---- a/src/lib_table.c
-+++ b/src/lib_table.c
-@@ -54,6 +54,69 @@ LJLIB_LUA(table_getn) /*
-   end
- */
- 
-+/* Copy a plain template tree. Only the new table is traversed across Lua
-+** calls. Keep every unfinished parent on the stack for incremental GC. */
-+static void clone_tree(lua_State *L, GCtab *src, unsigned depth);
-+
-+static LJ_AINLINE void clone_field(lua_State *L, GCtab *dst, TValue *v,
-+                                   unsigned depth)
-+{
-+  if (tvistab(v) && !tabref(tabV(v)->metatable)) {
-+    clone_tree(L, tabV(v), depth+1);
-+  } else if (tviscdata(v) || tvistab(v)) {
-+    /* Leave cdata and tables with metatables to the game's clone policy. */
-+    luaL_checkstack(L, 2, "clonetree");
-+    lua_pushvalue(L, 2);
-+    copyTV(L, L->top, v);
-+    L->top++;
-+    lua_call(L, 1, 1);
-+  } else {
-+    return;
-+  }
-+  copyTV(L, v, L->top-1);
-+  L->top--;
-+  lj_gc_barriert(L, dst, v);
-+}
-+
-+static void clone_tree(lua_State *L, GCtab *src, unsigned depth)
-+{
-+  GCtab *dst;
-+  MSize i;
-+  if (depth > 64)
-+    luaL_error(L, "clonetree expects an acyclic tree of depth <= 64");
-+  luaL_checkstack(L, 1, "clonetree");
-+  dst = lj_tab_dup(L, src);
-+  settabV(L, L->top, dst);
-+  L->top++;
-+  /* TDUP treats table-valued hash entries as nil placeholders. Restore
-+  ** them before the first GC step or callback. dst is still white. */
-+  if (dst->hmask) {
-+    Node *from = noderef(src->node), *to = noderef(dst->node);
-+    for (i = 0; i <= dst->hmask; i++)
-+      if (tvistab(&from[i].val)) to[i].val = from[i].val;
-+  }
-+  lj_gc_check(L);
-+  for (i = 0; i < dst->asize; i++)
-+    clone_field(L, dst, arrayslot(dst, i), depth);
-+  if (dst->hmask)
-+    for (i = 0; i <= dst->hmask; i++)
-+      clone_field(L, dst, &noderef(dst->node)[i].val, depth);
-+}
-+
-+LJLIB_CF(table_clonetree)
-+{
-+  GCtab *src = lj_lib_checktab(L, 1);
-+  lj_lib_checkfunc(L, 2);
-+  if (tabref(src->metatable)) {
-+    lua_pushvalue(L, 2);
-+    lua_pushvalue(L, 1);
-+    lua_call(L, 1, 1);
-+  } else {
-+    clone_tree(L, src, 1);
-+  }
-+  return 1;
-+}
-+
- LJLIB_CF(table_maxn)
- {
-   GCtab *t = lj_lib_checktab(L, 1);
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index d9581d2..6dafb0c 100644
+index 373fd48..0f43cc2 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
 @@ -29,6 +29,31 @@
@@ -205,7 +143,7 @@ index d9581d2..6dafb0c 100644
  #define GCSTEPSIZE	1024u
  #define GCSWEEPMAX	40
  #define GCSWEEPCOST	10
-@@ -199,7 +224,7 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
+@@ -317,7 +342,7 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
      }
    }
    if (weak == LJ_GC_WEAK)  /* Nothing to mark if both keys/values are weak. */
@@ -214,7 +152,7 @@ index d9581d2..6dafb0c 100644
    if (!(weak & LJ_GC_WEAKVAL)) {  /* Mark array part. */
      MSize i, asize = t->asize;
      for (i = 0; i < asize; i++)
-@@ -329,7 +354,36 @@ static size_t propagatemark(global_State *g)
+@@ -448,7 +473,36 @@ static size_t propagatemark(global_State *g)
    setgcrefr(g->gc.gray, o->gch.gclist);  /* Remove from gray list. */
    if (LJ_LIKELY(gct == ~LJ_TTAB)) {
      GCtab *t = gco2tab(o);
@@ -252,7 +190,7 @@ index d9581d2..6dafb0c 100644
        black2gray(o);  /* Keep weak tables gray. */
      return sizeof(GCtab) + sizeof(TValue) * t->asize +
  			   (t->hmask ? sizeof(Node) * (t->hmask + 1) : 0);
-@@ -347,6 +401,7 @@ static size_t propagatemark(global_State *g)
+@@ -466,6 +520,7 @@ static size_t propagatemark(global_State *g)
      setgcrefr(th->gclist, g->gc.grayagain);
      setgcref(g->gc.grayagain, o);
      black2gray(o);  /* Threads are never black. */
@@ -260,7 +198,7 @@ index d9581d2..6dafb0c 100644
      gc_traverse_thread(g, th);
      return sizeof(lua_State) + sizeof(TValue) * th->stacksize;
    } else {
-@@ -617,6 +672,7 @@ void lj_gc_freeall(global_State *g)
+@@ -740,6 +795,7 @@ void lj_gc_freeall(global_State *g)
  static void atomic(global_State *g, lua_State *L)
  {
    size_t udsize;
@@ -268,7 +206,7 @@ index d9581d2..6dafb0c 100644
  
    gc_mark_uv(g);  /* Need to remark open upvalues (the thread may be dead). */
    gc_propagate_gray(g);  /* Propagate any left-overs. */
-@@ -629,14 +685,22 @@ static void atomic(global_State *g, lua_State *L)
+@@ -752,14 +808,22 @@ static void atomic(global_State *g, lua_State *L)
    gc_mark_gcroot(g);  /* Mark GC roots (again). */
    gc_propagate_gray(g);  /* Propagate all of the above. */
  
@@ -291,7 +229,7 @@ index d9581d2..6dafb0c 100644
    /* All marking done, clear weak tables. */
    gc_clearweak(g, gcref(g->gc.weak));
  
-@@ -665,7 +729,14 @@ static size_t gc_onestep(lua_State *L)
+@@ -788,7 +852,14 @@ static size_t gc_onestep(lua_State *L)
    case GCSatomic:
      if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
        return LJ_MAX_MEM;
@@ -307,7 +245,7 @@ index d9581d2..6dafb0c 100644
      g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
      g->gc.sweepstr = 0;
      return 0;
-@@ -717,7 +788,7 @@ static size_t gc_onestep(lua_State *L)
+@@ -840,7 +911,7 @@ static size_t gc_onestep(lua_State *L)
  }
  
  /* Perform a limited amount of incremental GC steps. */
@@ -316,7 +254,7 @@ index d9581d2..6dafb0c 100644
  {
    global_State *g = G(L);
    GCSize lim;
-@@ -729,7 +800,13 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -852,7 +923,13 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    if (g->gc.total > g->gc.threshold)
      g->gc.debt += g->gc.total - g->gc.threshold;
    do {
@@ -330,7 +268,7 @@ index d9581d2..6dafb0c 100644
      if (g->gc.state == GCSpause) {
        g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
        g->vmstate = ostate;
-@@ -748,6 +825,22 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -871,6 +948,22 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    }
  }
  
@@ -353,7 +291,7 @@ index d9581d2..6dafb0c 100644
  /* Ditto, but fix the stack top first. */
  void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
  {
-@@ -772,6 +865,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
+@@ -895,6 +988,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
  /* Perform a full GC cycle. */
  void lj_gc_fullgc(lua_State *L)
  {
@@ -361,7 +299,7 @@ index d9581d2..6dafb0c 100644
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
    setvmstate(g, GC);
-@@ -792,6 +886,10 @@ void lj_gc_fullgc(lua_State *L)
+@@ -915,6 +1009,10 @@ void lj_gc_fullgc(lua_State *L)
    do { gc_onestep(L); } while (g->gc.state != GCSpause);
    g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
    g->vmstate = ostate;
@@ -372,7 +310,7 @@ index d9581d2..6dafb0c 100644
  }
  
  /* -- Write barriers ------------------------------------------------------ */
-@@ -868,6 +966,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
+@@ -991,6 +1089,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
    lj_assertG((nsz == 0) == (p == NULL), "allocf API violation");
    lj_assertG(checkptrGC(p),
  	     "allocated memory address %p outside required range", p);
@@ -380,7 +318,7 @@ index d9581d2..6dafb0c 100644
    g->gc.total = (g->gc.total - osz) + nsz;
    return p;
  }
-@@ -881,6 +980,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
+@@ -1004,6 +1103,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
      lj_err_mem(L);
    lj_assertG(checkptrGC(o),
  	     "allocated memory address %p outside required range", o);
@@ -389,7 +327,7 @@ index d9581d2..6dafb0c 100644
    setgcrefr(o->gch.nextgc, g->gc.root);
    setgcref(g->gc.root, o);
 diff --git a/src/lj_gc.h b/src/lj_gc.h
-index b44095d..56e7d7f 100644
+index 0013e9d..955da35 100644
 --- a/src/lj_gc.h
 +++ b/src/lj_gc.h
 @@ -8,6 +8,9 @@
@@ -413,10 +351,10 @@ index b44095d..56e7d7f 100644
  #define LJ_GC_COLORS	(LJ_GC_WHITES | LJ_GC_BLACK)
  #define LJ_GC_WEAK	(LJ_GC_WEAKKEY | LJ_GC_WEAKVAL)
 diff --git a/src/lj_obj.h b/src/lj_obj.h
-index 855727b..f9f7378 100644
+index 406f30c..b84af23 100644
 --- a/src/lj_obj.h
 +++ b/src/lj_obj.h
-@@ -630,6 +630,18 @@ typedef struct StrInternState {
+@@ -631,6 +631,19 @@ typedef struct StrInternState {
    LJ_ALIGN(8) uint64_t seed;	/* Random string seed. */
  } StrInternState;
  
@@ -424,6 +362,7 @@ index 855727b..f9f7378 100644
 +typedef struct DoveStats {
 +  uint64_t gc, atomic_ticks, trace, allocated;
 +  uint64_t steps, atomics, compiled, aborted, flushed, full;
++  uint64_t trace_limit, mcode_limit, roots, sides, stitches;
 +  uint64_t assembly, publish, flush_ticks, release;
 +  uint64_t phases[6], remark, userdata, tables, slots, threads;
 +  uint64_t visits, scanned, tagged, tagged_slots;
@@ -435,7 +374,7 @@ index 855727b..f9f7378 100644
  /* Global state, shared by all threads of a Lua universe. */
  typedef struct global_State {
    lua_Alloc allocf;	/* Memory allocator. */
-@@ -660,6 +672,7 @@ typedef struct global_State {
+@@ -661,6 +674,7 @@ typedef struct global_State {
    MRef ctype_state;	/* Pointer to C type state. */
    PRNGState prng;	/* Global PRNG state. */
    GCRef gcroot[GCROOT_MAX];  /* GC roots. */
@@ -444,7 +383,7 @@ index 855727b..f9f7378 100644
  
  #define mainthread(g)	(&gcref(g->mainthref)->th)
 diff --git a/src/lj_trace.c b/src/lj_trace.c
-index 3e2cd0b..fcde3b4 100644
+index 3e2cd0b..8e9d4fd 100644
 --- a/src/lj_trace.c
 +++ b/src/lj_trace.c
 @@ -277,8 +277,10 @@ int lj_trace_flushall(lua_State *L)
@@ -475,15 +414,29 @@ index 3e2cd0b..fcde3b4 100644
    lj_vmevent_send(L, TRACE,
      setstrV(L, L->top++, lj_str_newlit(L, "flush"));
    );
-@@ -550,6 +559,7 @@ static void trace_stop(jit_State *J)
+@@ -443,6 +452,7 @@ static void trace_start(jit_State *J)
+   if (LJ_UNLIKELY(traceno == 0)) {  /* No free trace? */
+     lj_assertJ((J2G(J)->hookmask & HOOK_GC) == 0,
+ 	       "recorder called from GC hook");
++    if (J2G(J)->dove.enabled) J2G(J)->dove.trace_limit++;
+     lj_trace_flushall(J->L);
+     J->state = LJ_TRACE_IDLE;  /* Silently ignored. */
+     return;
+@@ -550,6 +560,13 @@ static void trace_stop(jit_State *J)
    lj_mcode_commit(J, J->cur.mcode);
    J->postproc = LJ_POST_NONE;
    trace_save(J, T);
-+  if (J2G(J)->dove.enabled) J2G(J)->dove.compiled++;
++  if (J2G(J)->dove.enabled) {
++    DoveStats *p = &J2G(J)->dove;
++    p->compiled++;
++    if (op == BC_JMP) p->sides++;
++    else if (op == BC_CALLM || op == BC_CALL || op == BC_ITERC) p->stitches++;
++    else p->roots++;
++  }
  
    L = J->L;
    lj_vmevent_send(L, TRACE,
-@@ -559,6 +569,20 @@ static void trace_stop(jit_State *J)
+@@ -559,6 +576,20 @@ static void trace_stop(jit_State *J)
    );
  }
  
@@ -504,7 +457,7 @@ index 3e2cd0b..fcde3b4 100644
  /* Start a new root trace for down-recursion. */
  static int trace_downrec(jit_State *J)
  {
-@@ -594,6 +618,7 @@ static int trace_abort(jit_State *J)
+@@ -594,6 +625,7 @@ static int trace_abort(jit_State *J)
      J->state = LJ_TRACE_ASM;
      return 1;  /* Retry ASM with new MCode area. */
    }
@@ -512,7 +465,15 @@ index 3e2cd0b..fcde3b4 100644
    /* Penalize or blacklist starting bytecode instruction. */
    if (J->parent == 0 && !bc_isret(bc_op(J->cur.startins))) {
      if (J->exitno == 0) {
-@@ -735,8 +760,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+@@ -652,6 +684,7 @@ static int trace_abort(jit_State *J)
+       J->flags &= ~JIT_F_ON;
+       lj_dispatch_update(J2G(J));
+     }
++    if (J2G(J)->dove.enabled) J2G(J)->dove.mcode_limit++;
+     lj_trace_flushall(L);
+   }
+   return 0;
+@@ -735,8 +768,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
  
      case LJ_TRACE_ASM:
        setvmstate(J2G(J), ASM);
@@ -522,7 +483,7 @@ index 3e2cd0b..fcde3b4 100644
        setvmstate(J2G(J), INTERP);
        J->state = LJ_TRACE_IDLE;
        lj_dispatch_update(J2G(J));
-@@ -763,12 +787,17 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+@@ -763,12 +795,17 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
  /* A bytecode instruction is about to be executed. Record it. */
  void lj_trace_ins(jit_State *J, const BCIns *pc)
  {
