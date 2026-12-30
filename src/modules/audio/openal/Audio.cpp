@@ -20,7 +20,6 @@
 
 #include "modules/love/love.h"
 #include "Audio.h"
-#include "common/delay.h"
 #include "RecordingDevice.h"
 #include "sound/Decoder.h"
 
@@ -40,37 +39,13 @@ namespace openal
 
 Audio::PoolThread::PoolThread(Pool *pool)
 	: pool(pool)
-	, finish(false)
 {
 	threadName = "AudioPool";
 }
 
-Audio::PoolThread::~PoolThread()
-{
-}
-
-
 void Audio::PoolThread::threadFunction()
 {
-	while (true)
-	{
-		{
-			thread::Lock lock(mutex);
-			if (finish)
-			{
-				return;
-			}
-		}
-
-		pool->update();
-		sleep(5);
-	}
-}
-
-void Audio::PoolThread::setFinish()
-{
-	thread::Lock lock(mutex);
-	finish = true;
+	pool->run();
 }
 
 ALenum Audio::getFormat(int bitDepth, int channels)
@@ -244,7 +219,7 @@ Audio::~Audio()
 #ifdef LOVE_IOS
 	love::ios::destroyAudioSessionInterruptionHandler();
 #endif
-	poolThread->setFinish();
+	pool->requestStop();
 	poolThread->wait();
 
 	delete poolThread;

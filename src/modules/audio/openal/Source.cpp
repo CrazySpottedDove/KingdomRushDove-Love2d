@@ -386,12 +386,7 @@ bool Source::update()
 	switch (sourceType)
 	{
 		case TYPE_STATIC:
-		{
-			// Looping mode could have changed.
-			// FIXME: make looping mode change atomically so this is not needed
-			alSourcei(source, AL_LOOPING, isLooping() ? AL_TRUE : AL_FALSE);
 			return !isFinished();
-		}
 		case TYPE_STREAM:
 			if (!isFinished())
 			{
@@ -770,6 +765,8 @@ void Source::setLooping(bool enable)
 	if (sourceType == TYPE_QUEUE)
 		throw QueueLoopingException();
 
+	// Serialize with reset() on play and with the pool returning a source.
+	Lock l = pool->lock();
 	if (valid && sourceType == TYPE_STATIC)
 		alSourcei(source, AL_LOOPING, enable ? AL_TRUE : AL_FALSE);
 

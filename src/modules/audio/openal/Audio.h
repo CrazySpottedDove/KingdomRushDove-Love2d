@@ -183,19 +183,9 @@ private:
 	protected:
 		Pool *pool;
 
-		// Set this to true when the thread should finish.
-		// Main thread will write to this value, and PoolThread
-		// will read from it.
-		volatile bool finish;
-
-		// finish lock
-		love::thread::MutexRef mutex;
-
 	public:
 		PoolThread(Pool *pool);
-		virtual ~PoolThread();
-		void setFinish();
-		void threadFunction();
+		void threadFunction() override;
 	};
 
 	PoolThread *poolThread;

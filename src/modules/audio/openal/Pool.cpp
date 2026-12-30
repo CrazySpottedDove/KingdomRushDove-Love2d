@@ -98,13 +98,30 @@ bool Pool::isPlaying(Source *s)
 	return p;
 }
 
+void Pool::run()
+{
+	thread::Lock lock(mutex);
+	while (!stopping)
+	{
+		update();
+		// With no sources, only device disconnection needs polling.
+		// The first play and shutdown both wake us under this same lock.
+		wake->wait(mutex, playing.empty() ? 100 : 5);
+	}
+}
+
+void Pool::requestStop()
+{
+	thread::Lock lock(mutex);
+	stopping = true;
+	wake->signal();
+}
+
 void Pool::update()
 {
 #ifndef ALC_CONNECTED
 	constexpr ALCenum ALC_CONNECTED = 0x313;
 #endif
-
-	thread::Lock lock(mutex);
 
 	static bool disconnectExtSupported = alcIsExtensionPresent(device, "ALC_EXT_disconnect") == ALC_TRUE;
 
@@ -176,6 +193,8 @@ bool Pool::assignSource(Source *source, ALuint &out, char &wasPlaying)
 
 	playing.insert(std::make_pair(source, out));
 	source->retain();
+	if (playing.size() == 1)
+		wake->signal();
 	return true;
 }
 

@@ -78,7 +78,8 @@ public:
 	 **/
 	bool isPlaying(Source *s);
 
-	void update();
+	void run();
+	void requestStop();
 
 	int getActiveSourceCount() const;
 	int getMaxSources() const;
@@ -86,6 +87,7 @@ public:
 private:
 
 	friend class Source;
+	void update();
 	LOVE_WARN_UNUSED thread::Lock lock();
 	std::vector<love::audio::Source*> getPlayingSources();
 
@@ -122,6 +124,8 @@ private:
 	// Only one thread can access this object at the same time. This mutex will
 	// make sure of that.
 	love::thread::MutexRef mutex;
+	love::thread::ConditionalRef wake;
+	bool stopping = false;
 
 }; // Pool
 
