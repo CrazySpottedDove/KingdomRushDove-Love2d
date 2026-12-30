@@ -169,7 +169,7 @@ local function checkBuffer(textures, shader)
 	assert(G.getStats().textures == before)
 end
 
-function love.load()
+function love.load(args)
 	print(G.getRendererInfo())
 	local textures = {}
 	for i = 1, 9 do textures[i] = image(i) end
@@ -296,6 +296,9 @@ function love.load()
 	checkBuffer(textures, shader)
 	checkStreamReuse(textures)
 	print("Dove multi-texture SpriteBatch OK")
+	if args and args[1] == "--bench" then
+		require("bench")
+	end
 	if love.system.getOS() == "Android" then
 		local renderer, version, vendor, device = G.getRendererInfo()
 		local result = table.concat({
