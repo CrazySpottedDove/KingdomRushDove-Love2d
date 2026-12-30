@@ -367,6 +367,7 @@ extern PHYSFS_Allocator __PHYSFS_AllocatorHooks;
  *  'a' for Read, Write, or Append.
  */
 PHYSFS_Io *__PHYSFS_createNativeIo(const char *path, const int mode);
+int __PHYSFS_isNativeIo(const PHYSFS_Io *io);
 
 /*
  * Create a PHYSFS_Io for a buffer of memory (READ-ONLY). If you already

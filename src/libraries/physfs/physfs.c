@@ -169,6 +169,11 @@ static PHYSFS_Io *nativeIo_duplicate(PHYSFS_Io *io)
     return __PHYSFS_createNativeIo(info->path, info->mode);
 } /* nativeIo_duplicate */
 
+int __PHYSFS_isNativeIo(const PHYSFS_Io *io)
+{
+    return io->duplicate == nativeIo_duplicate;
+}
+
 static int nativeIo_flush(PHYSFS_Io *io)
 {
     NativeIoInfo *info = (NativeIoInfo *) io->opaque;

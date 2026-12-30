@@ -84,6 +84,7 @@ typedef struct
 {
     __PHYSFS_DirTree tree;    /* manages directory tree.                */
     PHYSFS_Io *io;            /* the i/o interface for this archive.    */
+    PHYSFS_Io *idle;          /* Dove: one unused native reader.        */
     int zip64;                /* non-zero if this is a Zip64 archive.   */
     int has_crypto;           /* non-zero if any entry uses encryption. */
 } ZIPinfo;
@@ -94,6 +95,7 @@ typedef struct
 typedef struct
 {
     ZIPentry *entry;                      /* Info on file.              */
+    ZIPinfo *owner;                       /* Only for native archives.  */
     PHYSFS_Io *io;                        /* physical file handle.      */
     PHYSFS_uint32 compressed_position;    /* offset in compressed data. */
     PHYSFS_uint32 uncompressed_position;  /* tell() position.           */
@@ -499,7 +501,13 @@ static int ZIP_flush(PHYSFS_Io *io) { return 1;  /* no write support. */ }
 static void ZIP_destroy(PHYSFS_Io *io)
 {
     ZIPfileinfo *finfo = (ZIPfileinfo *) io->opaque;
-    finfo->io->destroy(finfo->io);
+    /* PhysicsFS serializes archive open, file close and unmount under
+       stateLock. Live readers always have independent file positions.
+       ZIP_duplicate can outlive its caller and never participates. */
+    if (finfo->owner && !finfo->owner->idle)
+        finfo->owner->idle = finfo->io;
+    else
+        finfo->io->destroy(finfo->io);
 
     if (finfo->entry->compression_method != COMPMETH_NONE)
         inflateEnd(&finfo->stream);
@@ -1457,6 +1465,9 @@ static void ZIP_closeArchive(void *opaque)
     if (!info)
         return;
 
+    if (info->idle)
+        info->idle->destroy(info->idle);
+
     if (info->io)
         info->io->destroy(info->io);
 
@@ -1512,7 +1523,14 @@ ZIP_openarchive_failed:
 static PHYSFS_Io *zip_get_io(PHYSFS_Io *io, ZIPinfo *inf, ZIPentry *entry)
 {
     int success;
-    PHYSFS_Io *retval = io->duplicate(io);
+    PHYSFS_Io *retval;
+    if (inf && inf->idle)
+    {
+        retval = inf->idle;
+        inf->idle = NULL;
+    }
+    else
+        retval = io->duplicate(io);
     BAIL_IF_ERRPASS(!retval, NULL);
 
     assert(!entry->tree.isdir); /* should have been checked before calling. */
@@ -1603,6 +1621,8 @@ static PHYSFS_Io *ZIP_openRead(void *opaque, const char *filename)
     } /* if */
 
     memcpy(retval, &ZIP_Io, sizeof (PHYSFS_Io));
+    if (__PHYSFS_isNativeIo(info->io))
+        finfo->owner = info;
     retval->opaque = finfo;
 
     return retval;
