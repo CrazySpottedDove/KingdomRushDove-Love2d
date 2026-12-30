@@ -1,7 +1,7 @@
 -- Run with the Dev LuaJIT CLI. No game data or graphics device required.
 local ffi = require("ffi")
 local tag, scan = assert(jit.dovetag), assert(jit.dovescan)
-local clone = assert(table.clonetree)
+local clone = assert(table.deepclone)
 local function fallback(t)
     if type(t) == "cdata" then return t:clone() end
     if type(t) ~= "table" then return t end
@@ -42,12 +42,13 @@ local shared, key = {v = vec(1, 2)}, {}
 local src = {shared, [0] = shared, [11] = false, [key] = shared, named = shared,
              mt = setmetatable({answer = 42}, {}), fn = fallback}
 tag(src, true)
-local function stressed(t)
+getmetatable(src.mt).__clone = function(t)
     collectgarbage("collect")
     return fallback(t)
 end
 for i = 1, 1000 do
-    local dst = clone(src, i == 1 and stressed or fallback)
+    local dst = clone(src)
+    getmetatable(src.mt).__clone = nil
     assert(not tag(dst) and tag(src) and dst.fn == fallback)
     assert(dst[11] == false and dst.mt.answer == 42 and not getmetatable(dst.mt))
     assert(dst[0] ~= dst.named and dst[1] ~= dst[key] and dst[1] ~= shared)
@@ -58,8 +59,8 @@ for i = 1, 1000 do
 end
 local cycle = {}
 cycle.next = cycle
-assert(not pcall(clone, cycle, fallback))
-assert(not pcall(clone, src, function() error("callback") end))
+assert(not pcall(clone, cycle))
+
 local stop = jit.doveclock()
 assert(jit.dovestats(false) > 0 and stop > 0)
 

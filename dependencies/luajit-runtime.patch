@@ -1,203 +1,376 @@
 diff --git a/src/lib_table.c b/src/lib_table.c
-index d159360..f18ca6b 100644
+index d159360..664c1f2 100644
 --- a/src/lib_table.c
 +++ b/src/lib_table.c
-@@ -54,6 +54,78 @@ LJLIB_LUA(table_getn) /*
+@@ -16,6 +16,9 @@
+ #include "lj_obj.h"
+ #include "lj_gc.h"
+ #include "lj_err.h"
++#include "lj_str.h"
++#include "lj_meta.h"
++#include "lj_cdata.h"
+ #include "lj_buf.h"
+ #include "lj_tab.h"
+ #include "lj_ff.h"
+@@ -54,6 +57,109 @@ LJLIB_LUA(table_getn) /*
    end
  */
  
-+/* Copy a plain template tree. Only the new table is traversed across Lua
-+** calls. Keep every unfinished parent on the stack for incremental GC. */
-+static void clone_tree(lua_State *L, GCtab *src, unsigned depth);
++/* Only the private destination is traversed across calls into Lua. Keep
++** incomplete parents on the Lua stack so callbacks can safely run GC. */
++static void clone_value(lua_State *L, cTValue *v, unsigned depth);
 +
 +static LJ_AINLINE void clone_field(lua_State *L, GCtab *dst, TValue *v,
-+                                   unsigned depth)
++                                  unsigned depth)
 +{
-+  if (tvistab(v) && !tabref(tabV(v)->metatable)) {
-+    clone_tree(L, tabV(v), depth+1);
-+  } else if (tviscdata(v) || tvistab(v)) {
-+    /* Leave cdata and tables with metatables to the game's clone policy. */
-+    luaL_checkstack(L, 2, "clonetree");
-+    lua_pushvalue(L, 2);
++  if (tvistab(v) || tviscdata(v)) {
++    luaL_checkstack(L, 4, "deepclone");
++    clone_value(L, v, depth+1);
++    copyTV(L, v, L->top-1);
++    L->top--;
++    lj_gc_barriert(L, dst, v);
++  }
++}
++
++static void clone_value(lua_State *L, cTValue *v, unsigned depth)
++{
++  GCtab *mt = NULL;
++  cTValue *method = NULL;
++  if (tvistab(v)) {
++    mt = tabref(tabV(v)->metatable);
++#if LJ_HASFFI
++  } else if (tviscdata(v) && ctype_ctsG(G(L))) {
++    GCcdata *cd = cdataV(v);
++    CTState *cts = ctype_cts(L);
++    CType *ct = lj_ctype_rawref(cts, cd->ctypeid);
++    CTypeID id = ctype_typeid(cts, ct);
++    cTValue *tm = lj_tab_getinth(cts->miscmap, -(int32_t)id);
++    if (tm && tvistab(tm)) {
++      mt = tabV(tm);
++      method = lj_tab_getstr(mt, lj_str_newlit(L, "__clone"));
++      /* Explicit opt-in for owned, fixed-size value structs only. */
++      if (method && tvistrue(method) && id == cd->ctypeid &&
++          ctype_isstruct(ct->info) && !(ct->info & CTF_VLA) &&
++          !(cd->marked & (LJ_GC_CDATA_FIN|LJ_GC_FINALIZED))) {
++        GCcdata *copy = lj_cdata_newx(cts, id, ct->size, ct->info);
++        memcpy(cdataptr(copy), cdataptr(cd), ct->size);
++        setcdataV(L, L->top, copy);
++        L->top++;
++        lj_gc_check(L);
++        return;
++      }
++      if (!method || !tvisfunc(method)) {
++        cTValue *index = lj_tab_getstr(mt, mmname_str(G(L), MM_index));
++        if (index && tvistab(index) && !tabref(tabV(index)->metatable)) {
++          method = lj_tab_getstr(tabV(index), lj_str_newlit(L, "clone"));
++        } else if (index && !tvisnil(index)) {
++          copyTV(L, L->top, v);
++          L->top++;
++          if (tvistab(index)) {
++            /* A missing field on the cdata itself raises an FFI error. */
++            copyTV(L, L->top, index);
++            L->top++;
++            lua_getfield(L, -1, "clone");
++            lua_remove(L, -2);
++          } else {
++            lua_getfield(L, -1, "clone");
++          }
++          if (lua_isfunction(L, -1)) {
++            lua_insert(L, -2);
++            lua_call(L, 1, 1);
++          } else {
++            lua_pop(L, 1);
++          }
++          return;
++        }
++      }
++    }
++#endif
++  }
++  if (mt && tvistab(v)) method = lj_tab_getstr(mt, lj_str_newlit(L, "__clone"));
++  if (method && tvisfunc(method)) {
++    copyTV(L, L->top, method);
++    copyTV(L, L->top+1, v);
++    L->top += 2;
++    lua_call(L, 1, 1);
++  } else if (tvistab(v)) {
++    GCtab *dst;
++    MSize i;
++    if (depth > 64)
++      luaL_error(L, "deepclone expects an acyclic tree of depth <= 64");
++    dst = lj_tab_clone(L, tabV(v));
++    settabV(L, L->top, dst);
++    L->top++;
++    lj_gc_check(L);
++    for (i = 0; i < dst->asize; i++)
++      clone_field(L, dst, arrayslot(dst, i), depth);
++    if (dst->hmask)
++      for (i = 0; i <= dst->hmask; i++)
++        clone_field(L, dst, &noderef(dst->node)[i].val, depth);
++  } else {
 +    copyTV(L, L->top, v);
 +    L->top++;
-+    lua_call(L, 1, 1);
-+  } else {
-+    return;
 +  }
-+  copyTV(L, v, L->top-1);
-+  L->top--;
-+  lj_gc_barriert(L, dst, v);
 +}
 +
-+static void clone_tree(lua_State *L, GCtab *src, unsigned depth)
++LJLIB_CF(table_deepclone)
 +{
-+  GCtab *dst;
-+  MSize i;
-+  if (depth > 64)
-+    luaL_error(L, "clonetree expects an acyclic tree of depth <= 64");
-+  luaL_checkstack(L, 1, "clonetree");
-+  dst = lj_tab_clone(L, src);
-+  settabV(L, L->top, dst);
-+  L->top++;
-+  lj_gc_check(L);
-+  for (i = 0; i < dst->asize; i++)
-+    clone_field(L, dst, arrayslot(dst, i), depth);
-+  if (dst->hmask)
-+    for (i = 0; i <= dst->hmask; i++)
-+      clone_field(L, dst, &noderef(dst->node)[i].val, depth);
-+}
-+
-+LJLIB_CF(table_clonetree)
-+{
-+  GCtab *src = lj_lib_checktab(L, 1);
-+  lj_lib_checkfunc(L, 2);
-+  if (tabref(src->metatable)) {
-+    lua_pushvalue(L, 2);
-+    lua_pushvalue(L, 1);
-+    lua_call(L, 1, 1);
-+  } else {
-+    clone_tree(L, src, 1);
-+  }
-+  return 1;
-+}
-+
-+LJLIB_CF(table_gcpin)
-+{
-+  MSize i, n = (MSize)lua_gettop(L);
-+  lj_lib_checktab(L, 1);
-+  for (i = 2; i <= n; i++) lj_lib_checktab(L, (int)i);
-+  lj_gc_pin(L, n);
-+  return 1;
-+}
-+
-+LJLIB_CF(table_gcunpin)
-+{
-+  GCtab *handle = lj_lib_checktab(L, 1);
-+  lua_pushboolean(L, lj_gc_unpin(G(L), handle));
++  clone_value(L, lj_lib_checkany(L, 1), 1);
 +  return 1;
 +}
 +
  LJLIB_CF(table_maxn)
  {
    GCtab *t = lj_lib_checktab(L, 1);
+@@ -313,6 +419,61 @@ static int luaopen_table_clear(lua_State *L)
+ 
+ #include "lj_libdef.h"
+ 
++static int gc_pin(lua_State *L)
++{
++  lua_pushboolean(L, lj_gc_pin(L, lj_lib_checktab(L, 1)));
++  return 1;
++}
++
++static int gc_unpin(lua_State *L)
++{
++  lua_pushboolean(L, lj_gc_unpin(G(L), lj_lib_checktab(L, 1)));
++  return 1;
++}
++
++static int gc_ispinned(lua_State *L)
++{
++  lua_pushboolean(L, lj_gc_ispinned(G(L), lj_lib_checktab(L, 1)));
++  return 1;
++}
++
++static int gc_step(lua_State *L)
++{
++  lua_pushboolean(L, lua_gc(L, LUA_GCSTEP, luaL_optint(L, 1, 0)));
++  return 1;
++}
++
++static int gc_collect(lua_State *L)
++{
++  lua_gc(L, LUA_GCCOLLECT, 0);
++  return 0;
++}
++
++static int gc_count(lua_State *L)
++{
++  lua_pushnumber(L, (lua_Number)G(L)->gc.total / 1024.0);
++  return 1;
++}
++
++static int gc_status(lua_State *L)
++{
++  lua_pushboolean(L, G(L)->gc.state != GCSpause);
++  lua_pushnumber(L, (lua_Number)G(L)->gc.cycles);
++  return 2;
++}
++
++static int luaopen_gc(lua_State *L)
++{
++  static const luaL_Reg lib[] = {
++    {"pin", gc_pin}, {"unpin", gc_unpin}, {"isPinned", gc_ispinned},
++    {"step", gc_step}, {"collect", gc_collect}, {"count", gc_count},
++    {"status", gc_status}, {NULL, NULL}
++  };
++  lua_newtable(L);
++  luaL_register(L, NULL, lib);
++  return 1;
++}
++
+ LUALIB_API int luaopen_table(lua_State *L)
+ {
+   LJ_LIB_REG(L, LUA_TABLIBNAME, table);
+@@ -320,6 +481,7 @@ LUALIB_API int luaopen_table(lua_State *L)
+   lua_getglobal(L, "unpack");
+   lua_setfield(L, -2, "unpack");
+ #endif
++  lj_lib_prereg(L, "gc", luaopen_gc, tabV(L->top-1));
+   lj_lib_prereg(L, LUA_TABLIBNAME ".new", luaopen_table_new, tabV(L->top-1));
+   lj_lib_prereg(L, LUA_TABLIBNAME ".clear", luaopen_table_clear, tabV(L->top-1));
+   return 1;
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index d9581d2..373fd48 100644
+index d9581d2..65bff3b 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
-@@ -89,6 +89,122 @@ static void gc_mark(global_State *g, GCobj *o)
+@@ -89,6 +89,184 @@ static void gc_mark(global_State *g, GCobj *o)
    }
  }
  
-+/* A pin owns a deduplicated snapshot of the strong edges of plain tables.
-+** Black tables keep their color across cycles. All existing VM and JIT table
-+** barriers turn a mutated black table gray, invalidating the fast path. */
++/* A pin owns a snapshot of strong edges. Only plain tables can stay black.
++** Other objects, including weak tables, follow normal marking rules. */
 +typedef struct GCpin {
 +  struct GCpin *next;
 +  MSize count;
-+  GCRef refs[1];  /* First entry is the opaque Lua handle. */
++  GCRef refs[1];  /* The explicit root is always first. */
 +} GCpin;
 +
 +#define pinsize(n) (sizeof(GCpin) + ((GCSize)(n)-1)*sizeof(GCRef))
 +
-+static void gc_markpin(global_State *g, GCpin *pin)
++/* The VM, JIT and C barriers all link modified black tables into grayagain.
++** After atomic, only table stores can extend this list. Drain it before
++** starting another cycle or turning any of those tables black again. */
++static void gc_resetdirty(global_State *g)
 +{
-+  MSize i;
-+  for (i = 0; i < pin->count; i++) {
-+    GCobj *o = gcref(pin->refs[i]);
-+    if (LJ_UNLIKELY(ispinned(o) && !isblack(o))) {
-+      /* A store outside propagation left a stale grayagain link. */
-+      o->gch.marked &= (uint8_t)~LJ_GC_PIN;
-+      makewhite(g, o);
++  GCobj *o = gcref(g->gc.grayagain);
++  if (g->gc.pins) {
++    for (; o; o = gcref(o->gch.gclist)) {
++      lj_assertG(o->gch.gct == ~LJ_TTAB, "non-table in dirty list");
++      if (ispinned(o)) {
++        o->gch.marked &= (uint8_t)~LJ_GC_PIN;
++        makewhite(g, o);
++      }
 +    }
-+    gc_markobj(g, o);
++  }
++  setgcrefnull(g->gc.grayagain);
++}
++
++/* Bound the root work charged to one incremental propagation step. */
++static size_t gc_markpins(global_State *g)
++{
++  GCpin *pin = g->gc.pinmark;
++  MSize i = g->gc.pinindex, n = pin->count - i, end;
++  if (n > 128) n = 128;
++  for (end = i+n; i < end; i++)
++    gc_markobj(g, gcref(pin->refs[i]));
++  if (end == pin->count) {
++    g->gc.pinmark = pin->next;
++    end = 0;
++  }
++  g->gc.pinindex = end;
++  return n*sizeof(GCRef);
++}
++
++/* One reusable buffer holds a breadth-first queue followed by a half-full
++** open-addressed index. No GC checks or callbacks while using tmpbuf. */
++typedef struct PinQueue {
++  GCRef *refs;
++  MSize *index;
++  MSize count, cap;
++} PinQueue;
++
++static LJ_AINLINE MSize pin_hash(GCobj *o, MSize mask)
++{
++  uint32_t h = (uint32_t)((uintptr_t)o >> 3) * 0x9e3779b9u;
++  return (h ^ (h >> 16)) & mask;
++}
++
++static void pin_grow(lua_State *L, PinQueue *q, MSize cap)
++{
++  MSize i, mask = 2*cap-1;
++  if (cap > LJ_MAX_BUF/(sizeof(GCRef)+2*sizeof(MSize)))
++    lj_err_msg(L, LJ_ERR_TABOV);
++  q->cap = cap;
++  q->refs = (GCRef *)lj_buf_tmp(L, cap*(sizeof(GCRef)+2*sizeof(MSize)));
++  q->index = (MSize *)(q->refs+cap);
++  memset(q->index, 0, 2*cap*sizeof(MSize));
++  for (i = 0; i < q->count; i++) {
++    MSize k = pin_hash(gcref(q->refs[i]), mask);
++    while (q->index[k]) k = (k+1) & mask;
++    q->index[k] = i+1;
 +  }
 +}
 +
-+static void pin_add(lua_State *L, GCtab *seen, GCtab *queue, MSize *n, cTValue *v)
++static LJ_AINLINE void pin_add(lua_State *L, PinQueue *q, cTValue *v)
 +{
 +  if (tvisgcv(v)) {
-+    TValue *slot = lj_tab_set(L, seen, v);
-+    if (tvisnil(slot)) {
-+      TValue *dst;
-+      setboolV(slot, 1);
-+      if (*n >= LJ_MAX_ASIZE-1) lj_err_msg(L, LJ_ERR_TABOV);
-+      if (*n >= queue->asize) lj_tab_reasize(L, queue, queue->asize*2);
-+      dst = arrayslot(queue, *n);
-+      copyTV(L, dst, v);
-+      (*n)++;
++    GCobj *o = gcV(v);
++    MSize k, mask;
++    if (LJ_UNLIKELY(q->count == q->cap)) pin_grow(L, q, q->cap*2);
++    mask = 2*q->cap-1;
++    k = pin_hash(o, mask);
++    while (q->index[k]) {
++      if (gcref(q->refs[q->index[k]-1]) == o) return;
++      k = (k+1) & mask;
 +    }
++    setgcref(q->refs[q->count], o);
++    q->index[k] = ++q->count;
 +  }
 +}
 +
-+void lj_gc_pin(lua_State *L, MSize nargs)
++int lj_gc_ispinned(global_State *g, GCtab *root)
++{
++  GCpin *pin;
++  for (pin = g->gc.pins; pin; pin = pin->next)
++    if (gcref(pin->refs[0]) == obj2gco(root)) return 1;
++  return 0;
++}
++
++int lj_gc_pin(lua_State *L, GCtab *root)
 +{
 +  global_State *g = G(L);
-+  GCtab *seen, *queue, *handle;
++  PinQueue q;
 +  GCpin *pin;
-+  MSize i, j, n = 1;
++  MSize i, j;
 +  int marking = g->gc.state == GCSpropagate || g->gc.state == GCSatomic;
-+  /* No GC checks or Lua calls until all temporary allocations succeed. */
-+  seen = lj_tab_new(L, 0, 5);
-+  queue = lj_tab_new(L, 32, 0);
-+  handle = lj_tab_new(L, 0, 0);
-+  settabV(L, arrayslot(queue, 0), handle);
-+  for (i = 0; i < nargs; i++)
-+    pin_add(L, seen, queue, &n, L->base+i);
-+  for (i = 1; i < n; i++) {
-+    cTValue *v = arrayslot(queue, i);
++  if (lj_gc_ispinned(g, root)) return 0;
++  q.count = 0;
++  pin_grow(L, &q, g->gc.pinhint ? g->gc.pinhint : 256);
++  pin_add(L, &q, L->base);
++  for (i = 0; i < q.count; i++) {
++    GCobj *o = gcref(q.refs[i]);
 +    GCtab *t;
-+    if (!tvistab(v) || tabref(tabV(v)->metatable)) continue;
-+    t = tabV(v);
++    if (o->gch.gct != ~LJ_TTAB || tabref(gco2tab(o)->metatable)) continue;
++    t = gco2tab(o);
 +    for (j = 0; j < t->asize; j++)
-+      pin_add(L, seen, queue, &n, arrayslot(t, j));
++      pin_add(L, &q, arrayslot(t, j));
 +    if (t->hmask) {
 +      Node *node = noderef(t->node);
 +      for (j = 0; j <= t->hmask; j++) {
 +        if (!tvisnil(&node[j].val)) {
-+          pin_add(L, seen, queue, &n, &node[j].key);
-+          pin_add(L, seen, queue, &n, &node[j].val);
++          pin_add(L, &q, &node[j].key);
++          pin_add(L, &q, &node[j].val);
 +        }
 +      }
 +    }
 +  }
-+  pin = lj_mem_newt(L, pinsize(n), GCpin);
++  pin = lj_mem_newt(L, pinsize(q.count), GCpin);
++  if (!marking) gc_resetdirty(g);
++  g->gc.pinhint = q.cap > 131072 ? 131072 : q.cap;
 +  pin->next = g->gc.pins;
 +  g->gc.pins = pin;
-+  pin->count = n;
-+  for (i = 0; i < n; i++) {
-+    GCobj *o = gcV(arrayslot(queue, i));
++  pin->count = q.count;
++  for (i = 0; i < q.count; i++) {
++    GCobj *o = gcref(q.refs[i]);
 +    setgcref(pin->refs[i], o);
-+    /* Never remove a gray object from an active collector list. */
-+    if (i && o->gch.gct == ~LJ_TTAB && !tabref(gco2tab(o)->metatable) &&
++    /* Never unlink a gray object from an active collector list. */
++    if (o->gch.gct == ~LJ_TTAB && !tabref(gco2tab(o)->metatable) &&
 +        !isgray(o)) {
 +      white2gray(o);
 +      o->gch.marked |= LJ_GC_PIN | LJ_GC_BLACK;
 +    }
 +    if (marking) { gc_markobj(g, o); }
 +  }
-+  settabV(L, L->top-1, handle);
++  return 1;
 +}
 +
-+int lj_gc_unpin(global_State *g, GCtab *handle)
++int lj_gc_unpin(global_State *g, GCtab *root)
 +{
 +  GCpin **link = &g->gc.pins;
 +  GCpin *pin;
++  int marking = g->gc.state == GCSpropagate || g->gc.state == GCSatomic;
 +  while ((pin = *link) != NULL) {
-+    if (!handle || gcref(pin->refs[0]) == obj2gco(handle)) {
++    if (!root || gcref(pin->refs[0]) == obj2gco(root)) {
 +      MSize i;
-+      for (i = 1; i < pin->count; i++) {
++      if (g->gc.pinmark == pin) {
++        g->gc.pinmark = pin->next;
++        g->gc.pinindex = 0;
++      }
++      for (i = 0; i < pin->count; i++) {
 +        GCobj *o = gcref(pin->refs[i]);
++        /* A partially marked snapshot may still have black parents. */
++        if (marking && root) { gc_markobj(g, o); }
 +        if (ispinned(o)) {
-+          /* Overlapping groups retain the object, with normal traversal. */
 +          o->gch.marked &= (uint8_t)~LJ_GC_PIN;
-+          if (g->gc.state != GCSpropagate && g->gc.state != GCSatomic)
-+            makewhite(g, o);
++          if (!marking) makewhite(g, o);
 +        }
 +      }
 +      *link = pin->next;
 +      lj_mem_free(g, pin, pinsize(pin->count));
-+      if (handle) return 1;
++      if (root) return 1;
 +    } else {
 +      link = &pin->next;
 +    }
@@ -208,19 +381,19 @@ index d9581d2..373fd48 100644
  /* Mark GC roots. */
  static void gc_mark_gcroot(global_State *g)
  {
-@@ -101,9 +217,11 @@ static void gc_mark_gcroot(global_State *g)
- /* Start a GC cycle and mark the root set. */
+@@ -102,8 +280,10 @@ static void gc_mark_gcroot(global_State *g)
  static void gc_mark_start(global_State *g)
  {
-+  GCpin *pin;
    setgcrefnull(g->gc.gray);
-   setgcrefnull(g->gc.grayagain);
+-  setgcrefnull(g->gc.grayagain);
++  gc_resetdirty(g);
    setgcrefnull(g->gc.weak);
-+  for (pin = g->gc.pins; pin; pin = pin->next) gc_markpin(g, pin);
++  g->gc.pinmark = g->gc.pins;
++  g->gc.pinindex = 0;
    gc_markobj(g, mainthread(g));
    gc_markobj(g, tabref(mainthread(g)->env));
    gc_marktv(g, &g->registrytv);
-@@ -325,6 +443,7 @@ static size_t propagatemark(global_State *g)
+@@ -325,6 +505,7 @@ static size_t propagatemark(global_State *g)
    GCobj *o = gcref(g->gc.gray);
    int gct = o->gch.gct;
    lj_assertG(isgray(o), "propagation of non-gray object");
@@ -228,7 +401,7 @@ index d9581d2..373fd48 100644
    gray2black(o);
    setgcrefr(g->gc.gray, o->gch.gclist);  /* Remove from gray list. */
    if (LJ_LIKELY(gct == ~LJ_TTAB)) {
-@@ -412,7 +531,10 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
+@@ -412,7 +593,10 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
      if (((o->gch.marked ^ LJ_GC_WHITES) & ow)) {  /* Black or current white? */
        lj_assertG(!isdead(g, o) || (o->gch.marked & LJ_GC_FIXED),
  		 "sweep of undead object");
@@ -240,7 +413,7 @@ index d9581d2..373fd48 100644
        p = &o->gch.nextgc;
      } else {  /* Otherwise value is dead, free it. */
        lj_assertG(isdead(g, o) || ow == LJ_GC_SFIXED,
-@@ -604,6 +726,7 @@ void lj_gc_finalize_cdata(lua_State *L)
+@@ -604,6 +788,7 @@ void lj_gc_finalize_cdata(lua_State *L)
  void lj_gc_freeall(global_State *g)
  {
    MSize i;
@@ -248,11 +421,44 @@ index d9581d2..373fd48 100644
    /* Free everything, except super-fixed objects (the main thread). */
    g->gc.currentwhite = LJ_GC_WHITES | LJ_GC_SFIXED;
    gc_fullsweep(g, &g->gc.root);
+@@ -642,6 +827,8 @@ static void atomic(global_State *g, lua_State *L)
+ 
+   lj_buf_shrink(L, &g->tmpbuf);  /* Shrink temp buffer. */
+ 
++  /* Discard remarked threads before tracking stores during sweep. */
++  setgcrefnull(g->gc.grayagain);
+   /* Prepare for sweep phase. */
+   g->gc.currentwhite = (uint8_t)otherwhite(g);  /* Flip current white. */
+   g->strempty.marked = g->gc.currentwhite;
+@@ -658,6 +845,7 @@ static size_t gc_onestep(lua_State *L)
+     gc_mark_start(g);  /* Start a new GC cycle by marking all GC roots. */
+     return 0;
+   case GCSpropagate:
++    if (g->gc.pinmark) return gc_markpins(g);
+     if (gcref(g->gc.gray) != NULL)
+       return propagatemark(g);  /* Propagate one gray object. */
+     g->gc.state = GCSatomic;  /* End of mark phase. */
+@@ -733,6 +921,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+     if (g->gc.state == GCSpause) {
+       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+       g->vmstate = ostate;
++      g->gc.cycles++;
+       return 1;  /* Finished a GC cycle. */
+     }
+   } while (sizeof(lim) == 8 ? ((int64_t)lim > 0) : ((int32_t)lim > 0));
+@@ -790,6 +979,7 @@ void lj_gc_fullgc(lua_State *L)
+   /* Now perform a full GC. */
+   g->gc.state = GCSpause;
+   do { gc_onestep(L); } while (g->gc.state != GCSpause);
++  g->gc.cycles++;
+   g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+   g->vmstate = ostate;
+ }
 diff --git a/src/lj_gc.h b/src/lj_gc.h
-index b44095d..0013e9d 100644
+index b44095d..4e32051 100644
 --- a/src/lj_gc.h
 +++ b/src/lj_gc.h
-@@ -45,6 +45,14 @@ enum {
+@@ -45,6 +45,15 @@ enum {
  #define fixstring(s)	((s)->marked |= LJ_GC_FIXED)
  #define markfinalized(x)	((x)->gch.marked |= LJ_GC_FINALIZED)
  
@@ -261,13 +467,14 @@ index b44095d..0013e9d 100644
 +#define LJ_GC_PIN LJ_GC_SFIXED
 +#define ispinned(o) (((o)->gch.marked & LJ_GC_PIN) && (o)->gch.gct == ~LJ_TTAB)
 +
-+LJ_FUNC void lj_gc_pin(lua_State *L, MSize nargs);
-+LJ_FUNC int lj_gc_unpin(global_State *g, GCtab *handle);
++LJ_FUNC int lj_gc_ispinned(global_State *g, GCtab *root);
++LJ_FUNC int lj_gc_pin(lua_State *L, GCtab *root);
++LJ_FUNC int lj_gc_unpin(global_State *g, GCtab *root);
 +
  /* Collector. */
  LJ_FUNC size_t lj_gc_separateudata(global_State *g, int all);
  LJ_FUNC void lj_gc_finalize_udata(lua_State *L);
-@@ -83,7 +91,7 @@ static LJ_AINLINE void lj_gc_barrierback(global_State *g, GCtab *t)
+@@ -83,7 +92,7 @@ static LJ_AINLINE void lj_gc_barrierback(global_State *g, GCtab *t)
    GCobj *o = obj2gco(t);
    lj_assertG(isblack(o) && !isdead(g, o),
  	     "bad object states for backward barrier");
@@ -276,7 +483,7 @@ index b44095d..0013e9d 100644
  	     "bad GC state");
    black2gray(o);
    setgcrefr(t->gclist, g->gc.grayagain);
-@@ -94,10 +102,10 @@ static LJ_AINLINE void lj_gc_barrierback(global_State *g, GCtab *t)
+@@ -94,10 +103,10 @@ static LJ_AINLINE void lj_gc_barrierback(global_State *g, GCtab *t)
  #define lj_gc_anybarriert(L, t)  \
    { if (LJ_UNLIKELY(isblack(obj2gco(t)))) lj_gc_barrierback(G(L), (t)); }
  #define lj_gc_barriert(L, t, tv) \
@@ -290,14 +497,16 @@ index b44095d..0013e9d 100644
  
  /* Barrier for stores to any other object. TValue and GCobj variant. */
 diff --git a/src/lj_obj.h b/src/lj_obj.h
-index 855727b..406f30c 100644
+index 855727b..b50e1a1 100644
 --- a/src/lj_obj.h
 +++ b/src/lj_obj.h
-@@ -608,6 +608,7 @@ typedef struct GCState {
+@@ -608,6 +608,9 @@ typedef struct GCState {
    GCRef grayagain;	/* List of objects for atomic traversal. */
    GCRef weak;		/* List of weak tables (to be cleared). */
    GCRef mmudata;	/* List of userdata (to be finalized). */
-+  struct GCpin *pins;	/* Manual template roots. */
++  struct GCpin *pins, *pinmark;  /* Snapshot list and propagation cursor. */
++  MSize pinindex, pinhint;
++  MSize cycles;  /* Completed cycles, including automatic collections. */
    GCSize debt;		/* Debt (how much GC is behind schedule). */
    GCSize estimate;	/* Estimate of memory actually in use. */
    MSize stepmul;	/* Incremental GC step granularity. */

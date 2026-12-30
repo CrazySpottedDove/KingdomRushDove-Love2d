@@ -1,7 +1,16 @@
 -- Compare identical templates, outside the wave and without timed GC cycles.
 local ffi = require("ffi")
-local slow = table.deepclone
-local fast = assert(table.clonetree)
+local fast = assert(table.deepclone)
+local function slow(t)
+    if type(t) == "table" then
+        local out = {}
+        for k, v in pairs(t) do out[k] = slow(v) end
+        return out
+    elseif type(t) == "cdata" and t.clone then
+        return t:clone()
+    end
+    return t
+end
 local function quickcopy(t)
     local out = {}
     for k, v in pairs(t) do out[k] = slow(v) end
@@ -47,7 +56,7 @@ return function(db, names, report)
     for name, count in pairs(counts) do report("copies", name, count) end
     local tested = 0
     for name, template in pairs(db.entities) do
-        local ok, err = pcall(equivalent, quickcopy(template), fast(template, slow))
+        local ok, err = pcall(equivalent, quickcopy(template), fast(template))
         assert(ok, name .. " " .. tostring(err))
         tested = tested + 1
     end
@@ -59,7 +68,7 @@ return function(db, names, report)
         collectgarbage("stop")
         local kb = collectgarbage("count")
         local start = clock()
-        for i = 1, #sequence do fn(sequence[i], slow) end
+        for i = 1, #sequence do fn(sequence[i]) end
         local elapsed = (clock() - start) * ms
         local delta = collectgarbage("count") - kb
         collectgarbage("restart")

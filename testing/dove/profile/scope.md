@@ -4,6 +4,60 @@
 
 关卡只用来定位热点。下文关卡数字来自一次带函数计时的运行，另用一次只计协程入口的运行核对慢帧现象。计时和日志会改变 LuaJIT 录制、内存分配和帧节奏。所有时间均为墙钟时间。初版只对克隆做了同输入交替测量。下文的[接入复测](#接入实体库后的复测)另测了同一场景的增量回收。
 
+## 当前接口和固定输入复测
+
+Dev 与 Release 都应用 [运行时补丁](../../../dependencies/luajit-runtime.patch)。关闭 JIT 编译仍可使用以下接口。引擎与调用它们的脚本需要一起更新。下文早期实验中的 `table.clonetree`、`table.gcpin` 和 `table.gcunpin` 已由这些接口取代。
+
+```lua
+local gc = require("gc")
+gc.pin(E.entities)
+local entity = table.deepclone(E.entities[name])
+gc.unpin(E.entities)
+```
+
+- `gc.pin(root)` 和 `gc.unpin(root)` 按表对象识别根。注册状态发生变化时返回 true。重复 pin 不计数也不刷新快照。`gc.isPinned(root)` 只查询显式注册的根。丢失根的引用后，虚拟机会保留这份快照直到关闭。
+- 原生队列与按对象地址去重的哈希索引共用 LuaJIT 临时缓冲区。遍历普通表的键和非空值，支持环。表一旦带有元表，保留原有的 GC 遍历和弱引用规则。未改写的普通表可保持黑色。每轮传播分批检查快照，每批最多 128 个引用，仍需清扫。Lua、JIT 和 C API 的写屏障使写入引用的表恢复常规遍历。被删去的子对象仍由旧快照保活。多个根重叠时，解除一个根可使共享表恢复常规遍历，其余快照仍会保活它。
+- `gc.step([kb])` 使用与 `collectgarbage("step", kb)` 相同的工作量参数，完成一轮时返回 true。`gc.collect()` 完整回收，`gc.count()` 返回 Lua 堆的 KiB 数。`gc.status()` 返回是否正处于一轮回收中、已完成轮数。计数涵盖自动回收，完整回收前的准备清扫不单独算一轮。模块不写入全局变量。
+- `table.deepclone(value)` 保留键，递归复制值。同一个子表在不同位置得到各自独立的副本。默认丢弃元表，普通表要求无环且深度至多 64。源表布局保留，遍历顺序和稀疏表长度边界可能与逐项插入不同。表或 FFI 元类型可提供 `__clone = function(self) ... end`，回调不可挂起。原有 FFI 的 `:clone()` 继续生效。没有克隆规则的 cdata 保留原引用。
+- 对完全由值组成的定长 FFI 结构体，可在 `ffi.metatype` 中声明 `__clone = true` 直接复制字节。该标记由类型作者承诺安全。它不会递归检查字段中的指针，也不会复制指针指向的资源。带所有权、外部句柄或需要特殊初始化的类型应提供函数。游戏仅在 vec2、timed、heading、nav_path、nav_rally、constant_spiked_armor 上启用。
+
+游戏在 `all/systems/level.lua:236` 标记实体、组件和 EXO。重载实体库时在 `all/entity_db.lua:19` 解除前两项，实际卸载骨骼资源时在 `all/exoskeleton.lua:208` 解除 EXO，退出时在 `all/game.lua:474` 解除全部。空卸载列表和仍有引用的 EXO 不解除标记。
+
+### 固定输入测量
+
+在同一个 Windows x64 Vulkan Dev 进程暂停游戏更新和采样后测量。使用第 15 波结束时的数据库，复制和回收分开计时。A、B、B、A 交替，预热一组，保留四组。下表为各八个样本的中位数。
+
+| 测量范围 | A | B |
+| --- | ---: | ---: |
+| 9,356 次复制，纯 Lua 与原生 | 45.76 ms | 8.72 ms |
+| 每轮增量回收，未标记与标记实体和组件 | 36.83 ms | 31.17 ms |
+
+[复制测试](clone.lua) 逐项核对了 3,795 个模板，计时段暂停 GC，Lua 堆增长中位数分别为 20,002 和 20,215 KiB。[回收测试](pin.lua) 关闭 EXO 标记，每个样本取六轮的均值。建立实体和组件快照耗时中位数 10.02 ms，完整回收两次后堆读数约多 1,276 KiB，含会继续缩小的临时缓冲区。
+
+保持实体与组件标记，另测 EXO。预热后保留两组，每个样本取四轮的均值。建立 EXO 快照耗时中位数 0.91 ms，关闭和开启时每轮回收中位数分别为 32.62 和 31.73 ms，样本范围重叠。无法据此判断整局收益。
+
+### 组件克隆
+
+在 Windows x64 Dev 的 LuaJIT 命令行中，用游戏的 CI 环境记录首次加载实体库时的 1,563 次 `E:add_comps` 调用，共添加 2,909 个组件。按原顺序重放，目标表预先分配，计时期间暂停 GC。三种实现按 A、B、C、C、B、A 交替，预热一组后取 12 组，每种实现共 24 个样本。以下为整批调用的中位数，不含数据库的其他加载步骤。
+
+| 实现 | 耗时 | Lua 堆增长 |
+| --- | ---: | ---: |
+| A 生成的克隆函数 | 2.36 ms | 1,487 KiB |
+| B 原生克隆，用 `select` 读取组件名 | 1.25 ms | 1,296 KiB |
+| C 原生克隆，保留 `ipairs({...})` | 1.34 ms | 1,444 KiB |
+
+逐项比较 103 个组件，生成版有 3 个浮点值被舍入，绝对误差最大约 3.33 × 10⁻¹⁵。把已注册的 `aura.radius` 从 0 改为 89 后，生成版仍返回 0，原生版返回 89。游戏在 `all/entity_db.lua:246` 使用 B。该测量只覆盖组件添加，不能用于推断局内帧率。
+
+### 限帧期间的回收
+
+`all/main_utils.lua:10` 将自动 GC 的 pause 设为 110，stepmul 保持 100。`all/director.lua:994` 根据完成轮数更新下次主动回收的触发条件，间隔达到 0.5 秒或堆增长至少 2 MiB 时允许启动。正在进行的回收继续利用帧内空闲时间。每帧预留 1 ms，30 FPS 的主动回收预算为 3 ms，其余为 1.5 ms，完成一轮就退出。
+
+Windows Vulkan 无眠林冢第 15 波，共 14,100 帧，98.02 秒，默认 144 FPS。只用本次采样定位耗时。期间实体与组件保持标记，EXO 被加载画面卸载空列表的操作提前解除。上面的固定输入测量显式控制各组标记。修正空卸载问题后，单独在 Release 验证了进关时三组均已标记，EXO 共 66 份，销毁后全部解除。未复跑整波。
+
+- 共 132 次原子阶段，131 次落在限帧内。限帧内 GC 累计 6.39 秒，其余帧工作期间累计 0.20 秒。限帧内单帧 GC 最长 4.32 ms。Lua 堆采样范围 70.75–78.86 MiB。
+- 预算在两次 step 之间检查。原子阶段本身耗时 2.10–3.62 ms，中位数 2.46 ms。其间分离待终结 userdata、标记及传播相关引用共用 204.05 ms，占限帧内原子阶段的 62.63%。另有 188 帧限帧内 GC 超过 1.5 ms 且未进入原子阶段，主要花在标记。超出 GC 预算的帧仍可能按时提交。
+- 单步不能中途抢占。严格限时仍需拆分大表遍历和原子阶段，处理耗时不可控的终结器，并保证高分配率下回收持续推进。此次未测 Android 真机温度或功耗。
+
 ## 最慢的逻辑帧
 
 发波后 45–75 秒，共 1,800 个逻辑步。每个对应一个显示帧，表中最慢 18 帧按帧开始到 present 返回的用时排名，排除主动限帧。每列分别取均值，单位为毫秒。
@@ -77,6 +131,8 @@
 
 ## 接入实体库后的复测
 
+以下为旧版接口和基线数据。
+
 Dev 和 Release 都应用 [luajit-runtime.patch](../../../dependencies/luajit-runtime.patch)。快速克隆直接复制数组和哈希布局，再递归复制值，省去为字节码表常量清理占位符的操作。游戏只在 `all/entity_db.lua:11` 走这条路径。其他模块继续使用原来的 `table.deepclone`。字段、元表回调和深度限制同上。
 
 `local handle = table.gcpin(entities, components)` 将参数作为一组根，沿普通表的键和非空值去重，支持环。快照中的普通表保持黑色，省掉反复遍历表槽的工作。每轮仍需检查快照中的引用以及进行清扫。带元表的表、函数、线程和其他叶子按 LuaJIT 的规则处理，保留弱引用语义。接口不追踪 FFI 裸指针指向的资源。
@@ -149,5 +205,5 @@ Dev 开启 `jit.dovestats(true)` 后，在发波前和结束后读取 `jit.dovet
 1. 在运行脚本和临时的 `all/systems/main_script.lua` 中引用同一个 `local scope = require("scope")`。后者把局部变量 `resumeWithStatus` 绑定到 `scope.resume`，在 `perf.start("coro")` 前调用一次 `scope.tick()`。
 2. 发波前开启 `jit.dovestats(true)`，执行 `scope.templates(require("entity_db"))` 和 `jit.dovescan(true)`。分别在帧开始、present 返回、限帧结束读取 `jit.dovescan()` 并取差值。八项依次为全部表的访问数、槽数，标签表的访问数、槽数，全部表的样本数、样本时钟数，标签表的样本数、样本时钟数。时钟频率取 `select(11, jit.dovestats())`。
 3. 进入 45–75 秒窗口时调用一次 `scope.start(1900)`。在窗口内每次更新前将 `scope.frame` 设为显示帧号，离开窗口时设为 nil。
-4. 需要内部计时时，在默认行走入口调用 `scope.enter("@walk")`，在每条提前返回和挂起路径之前调用 `scope.leave()`。在 `quickcopy(tpl)` 前后分别调用 `scope.copy(t)` 和 `scope.leave()`。在 `seek` 模块返回前用 `scope.wrap(key, fn)` 包住 `find_` 和 `detect_` 开头的查询，按名称是否含 `filter_off` 分为 `@seek-plain` 和 `@seek-other`。另按创建时的 `last_id` 记录两个光环的模板名，在 `resets_same` 分支计刷新数，插入处理结束后删除对应记录。
+4. 需要内部计时时，在默认行走入口调用 `scope.enter("@walk")`，在每条提前返回和挂起路径之前调用 `scope.leave()`。在 `copy(tpl)` 前后分别调用 `scope.copy(t)` 和 `scope.leave()`。在 `seek` 模块返回前用 `scope.wrap(key, fn)` 包住 `find_` 和 `detect_` 开头的查询，按名称是否含 `filter_off` 分为 `@seek-plain` 和 `@seek-other`。另按创建时的 `last_id` 记录两个光环的模板名，在 `resets_same` 分支计刷新数，插入处理结束后删除对应记录。
 5. 关卡计时结束后调用 `jit.dovescan(false)` 和 `jit.dovestats(false)`，再次运行 `scope.templates` 核对标签。用 `scope.write(file)` 输出 TSV，汇总恢复时间时排除以 `@` 开头的内部区间。用 `require("clone")(E, scope.created, report)` 输出固定输入测试，其中 E 为实体库，report 接收可变参数并逐行记录。
