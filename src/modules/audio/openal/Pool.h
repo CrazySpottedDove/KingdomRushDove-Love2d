@@ -80,6 +80,7 @@ public:
 
 	void run();
 	void requestStop();
+	void setDevicePaused(bool paused);
 
 	int getActiveSourceCount() const;
 	int getMaxSources() const;
@@ -126,6 +127,7 @@ private:
 	love::thread::MutexRef mutex;
 	love::thread::ConditionalRef wake;
 	bool stopping = false;
+	bool devicePaused = false;
 
 }; // Pool
 

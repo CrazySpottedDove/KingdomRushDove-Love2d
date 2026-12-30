@@ -103,11 +103,27 @@ void Pool::run()
 	thread::Lock lock(mutex);
 	while (!stopping)
 	{
+		// A suspended device cannot consume queued buffers. Recheck on
+		// wake because play requests can arrive before Android resumes.
+		if (devicePaused)
+		{
+			wake->wait(mutex);
+			continue;
+		}
+
 		update();
 		// With no sources, only device disconnection needs polling.
 		// The first play and shutdown both wake us under this same lock.
 		wake->wait(mutex, playing.empty() ? 100 : 5);
 	}
+}
+
+void Pool::setDevicePaused(bool paused)
+{
+	thread::Lock lock(mutex);
+	devicePaused = paused;
+	if (!paused)
+		wake->signal();
 }
 
 void Pool::requestStop()
@@ -168,6 +184,7 @@ void Pool::update()
 
 int Pool::getActiveSourceCount() const
 {
+	thread::Lock lock(mutex);
 	return (int) playing.size();
 }
 
@@ -193,7 +210,7 @@ bool Pool::assignSource(Source *source, ALuint &out, char &wasPlaying)
 
 	playing.insert(std::make_pair(source, out));
 	source->retain();
-	if (playing.size() == 1)
+	if (playing.size() == 1 && !devicePaused)
 		wake->signal();
 	return true;
 }

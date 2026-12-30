@@ -354,8 +354,11 @@ std::vector<love::audio::Source*> Audio::pause()
 void Audio::pauseContext()
 {
 #ifdef LOVE_ANDROID
-	if (alcDevicePauseSOFT)
+	if (alcDevicePauseSOFT && alcDeviceResumeSOFT)
+	{
+		pool->setDevicePaused(true);
 		alcDevicePauseSOFT(device);
+	}
 	else
 	{
 		// This is extremely rare case since we're using OpenAL-soft
@@ -375,8 +378,11 @@ void Audio::pauseContext()
 void Audio::resumeContext()
 {
 #ifdef LOVE_ANDROID
-	if (alcDeviceResumeSOFT)
+	if (alcDevicePauseSOFT && alcDeviceResumeSOFT)
+	{
 		alcDeviceResumeSOFT(device);
+		pool->setDevicePaused(false);
+	}
 	else
 	{
 		// Again, this is rare case
