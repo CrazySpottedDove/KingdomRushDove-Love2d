@@ -22,6 +22,7 @@
 #define LOVE_AUDIO_OPENAL_AUDIO_H
 
 // STD
+#include <array>
 #include <queue>
 #include <map>
 #include <vector>
@@ -66,7 +67,19 @@ class Audio : public love::audio::Audio
 {
 public:
 
-	Audio();
+	class Startup final : public thread::Threadable
+	{
+	public:
+		Startup();
+		~Startup() override;
+		void threadFunction() override;
+
+		ALCdevice *device = nullptr;
+		ALCcontext *context = nullptr;
+		bool hasHRTFExtension = false;
+	};
+
+	explicit Audio(Startup *startup);
 	~Audio();
 
 	/**
@@ -134,7 +147,7 @@ public:
 
 private:
 
-	std::vector<ALint> computeContextAttribs();
+	static std::array<ALint, 8> computeContextAttribs(bool hasHRTFExtension, const Audio *settings = nullptr);
 	void initializeEFX();
 
 	// The OpenAL device.
@@ -155,7 +168,7 @@ private:
 	std::map<std::string, struct EffectMapStorage> effectmap;
 	std::stack<ALuint> slotlist;
 	int MAX_SCENE_EFFECTS = 64;
-	int MAX_REQUESTED_SOURCE_EFFECTS = 64;
+	static constexpr int MAX_REQUESTED_SOURCE_EFFECTS = 64;
 	int MAX_SOURCE_EFFECTS = 0;
 
 	// Disable HRTF output by default.

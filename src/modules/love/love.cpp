@@ -31,6 +31,8 @@
 #include <string>
 #include <sstream>
 #ifdef DOVE_PROFILE_STARTUP
+#include <cstring>
+#include <mutex>
 #include <utility>
 #include <vector>
 #endif
@@ -114,6 +116,7 @@ extern "C"
 {
 #if defined(LOVE_ENABLE_AUDIO)
 	extern int luaopen_love_audio(lua_State*);
+	extern int love_prepareAudio(lua_State*);
 #endif
 #if defined(LOVE_ENABLE_DATA)
 	extern int luaopen_love_data(lua_State*);
@@ -290,13 +293,18 @@ static int w_print_sdl_log(lua_State *L)
 #endif
 
 #ifdef DOVE_PROFILE_STARTUP
-// Buffer on the calling thread so startup does not wait for log I/O.
-static thread_local std::vector<std::pair<long long, std::string>> startupMarks;
+// Include the OpenAL worker, but keep load timings specific to the main thread.
+static std::mutex startupMutex;
+static std::vector<std::pair<long long, std::string>> startupMarks;
 
 void love_startupMark(const char *name)
 {
+	static const DWORD mainThread = GetCurrentThreadId();
+	if (GetCurrentThreadId() != mainThread && std::strncmp(name, "openal.", 7) != 0)
+		return;
 	LARGE_INTEGER counter;
 	QueryPerformanceCounter(&counter);
+	std::lock_guard<std::mutex> lock(startupMutex);
 	startupMarks.emplace_back(counter.QuadPart, name);
 }
 
@@ -312,10 +320,13 @@ static int w_startupMark(lua_State *L)
 	QueryPerformanceFrequency(&frequency);
 	std::ostringstream out;
 	out << frequency.QuadPart << '\n';
-	for (const auto &mark : startupMarks)
-		out << mark.first << '\t' << mark.second << '\n';
+	{
+		std::lock_guard<std::mutex> lock(startupMutex);
+		for (const auto &mark : startupMarks)
+			out << mark.first << '\t' << mark.second << '\n';
+		startupMarks.clear();
+	}
 	lua_pushstring(L, out.str().c_str());
-	startupMarks.clear();
 	return 1;
 }
 #endif
@@ -705,6 +716,10 @@ int luaopen_love(lua_State *L)
 	lua_setfield(L, -2, "_setAudioMixWithSystem");
 	lua_pushcfunction(L, w__requestRecordingPermission);
 	lua_setfield(L, -2, "_requestRecordingPermission");
+#if defined(LOVE_ENABLE_AUDIO) && !defined(LOVE_IOS)
+	lua_pushcfunction(L, love_prepareAudio);
+	lua_setfield(L, -2, "_prepareAudio");
+#endif
 
 	lua_newtable(L);
 

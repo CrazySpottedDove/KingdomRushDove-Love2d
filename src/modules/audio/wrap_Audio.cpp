@@ -20,6 +20,7 @@
 
 // LOVE
 #include "wrap_Audio.h"
+#include "modules/love/love.h"
 #include "filesystem/wrap_Filesystem.h"
 
 #include "openal/Audio.h"
@@ -675,16 +676,71 @@ static const lua_CFunction types[] =
 	0
 };
 
+using Startup = openal::Audio::Startup;
+static constexpr const char *startupKey = "love.audio.startup";
+static constexpr const char *startupType = "love.audio.startup.job";
+
+static int w_startupGC(lua_State *L)
+{
+	auto &startup = *(Startup **) luaL_checkudata(L, 1, startupType);
+	if (startup)
+	{
+		startup->wait();
+		startup->release();
+		startup = nullptr;
+	}
+	return 0;
+}
+
+extern "C" int love_prepareAudio(lua_State *L)
+{
+	if (instance() || getRequestRecordingPermission())
+		return 0;
+
+	lua_getfield(L, LUA_REGISTRYINDEX, startupKey);
+	if (!lua_isnil(L, -1))
+		return 0;
+
+	auto &startup = *(Startup **) lua_newuserdata(L, sizeof(Startup *));
+	startup = nullptr;
+	luaL_newmetatable(L, startupType);
+	lua_pushcfunction(L, w_startupGC);
+	lua_setfield(L, -2, "__gc");
+	lua_setmetatable(L, -2);
+
+	startup = new Startup();
+	if (startup->start())
+		lua_setfield(L, LUA_REGISTRYINDEX, startupKey);
+	return 0;
+}
+
 extern "C" int luaopen_love_audio(lua_State *L)
 {
 	Audio *instance = instance();
+	StrongRef<Startup> startup;
+	lua_getfield(L, LUA_REGISTRYINDEX, startupKey);
+	if (!lua_isnil(L, -1))
+	{
+		auto &job = *(Startup **) luaL_checkudata(L, -1, startupType);
+		startup.set(job, Acquire::NORETAIN);
+		job = nullptr;
+		lua_pushnil(L);
+		lua_setfield(L, LUA_REGISTRYINDEX, startupKey);
+		if (startup)
+		{
+			love_startupMark("openal.wait");
+			startup->wait();
+			love_startupMark("openal.ready");
+		}
+	}
+	lua_pop(L, 1);
 
 	if (instance == nullptr)
 	{
 		// Try OpenAL first.
 		try
 		{
-			instance = new love::audio::openal::Audio();
+			instance = new openal::Audio(startup);
 		}
 		catch(love::Exception &e)
 		{

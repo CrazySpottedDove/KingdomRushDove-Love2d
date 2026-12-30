@@ -344,6 +344,10 @@ function love.init()
 		love._requestRecordingPermission(c.audio and c.audio.mic)
 	end
 
+	if c.modules.audio and love._prepareAudio then
+		love._prepareAudio()
+	end
+
 	-- Gets desired modules.
 	for k,v in ipairs{
 		"data",
@@ -357,7 +361,6 @@ function love.init()
 		"sound",
 		"system",
 		"sensor",
-		"audio",
 		"image",
 		"video",
 		"font",
@@ -365,6 +368,7 @@ function love.init()
 		"graphics",
 		"math",
 		"physics",
+		"audio",
 	} do
 		if c.modules[v] then
 			require("love." .. v)

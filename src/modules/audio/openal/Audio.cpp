@@ -106,7 +106,34 @@ static const char *getDeviceSpecifier(ALCdevice *device)
 	return alcGetString(device, deviceEnum);
 }
 
-Audio::Audio()
+Audio::Startup::Startup()
+{
+	threadName = "OpenALStartup";
+}
+
+Audio::Startup::~Startup()
+{
+	if (context)
+		alcDestroyContext(context);
+	if (device)
+		alcCloseDevice(device);
+}
+
+void Audio::Startup::threadFunction()
+{
+	love_startupMark("openal.begin");
+	device = alcOpenDevice(nullptr);
+	love_startupMark("openal.device");
+	if (!device)
+		return;
+
+	hasHRTFExtension = alcIsExtensionPresent(device, "ALC_SOFT_HRTF") == AL_TRUE;
+	auto attribs = computeContextAttribs(hasHRTFExtension);
+	context = alcCreateContext(device, attribs.data());
+	love_startupMark("openal.context");
+}
+
+Audio::Audio(Startup *startup)
 	: love::audio::Audio("love.audio.openal")
 	, device(nullptr)
 	, context(nullptr)
@@ -114,42 +141,31 @@ Audio::Audio()
 	, poolThread(nullptr)
 	, distanceModel(DISTANCE_INVERSE_CLAMPED)
 {
-	// Before opening new device, check if recording
-	// is requested.
-	if (getRequestRecordingPermission())
+	StrongRef<Startup> synchronous;
+	if (!startup)
 	{
-		if (!hasRecordingPermission())
-			// Request recording permission on some OSes.
+		if (getRequestRecordingPermission() && !hasRecordingPermission())
 			requestRecordingPermission();
-	}
 
-	{
+		synchronous.set(new Startup(), Acquire::NORETAIN);
+		startup = synchronous.get();
 #if defined(LOVE_LINUX)
-		// Temporarly block signals, as the thread inherits this mask
 		love::thread::ScopedDisableSignals disableSignals;
 #endif
-
-		// Passing null for default device.
-		love_startupMark("openal.begin");
-		device = alcOpenDevice(nullptr);
-		love_startupMark("openal.device");
-
-		if (device == nullptr)
-			throw love::Exception("Could not open device.");
-
-		hasHRTFExtension = alcIsExtensionPresent(device, "ALC_SOFT_HRTF") == AL_TRUE;
-
-		std::vector<ALint> attribs = computeContextAttribs();
-
-		context = alcCreateContext(device, attribs.data());
-		love_startupMark("openal.context");
-
-		if (context == nullptr)
-			throw love::Exception("Could not create context: %s", alcGetString(device, alcGetError(device)));
-
-		if (!alcMakeContextCurrent(context))
-			throw love::Exception("Could not make context current: %s", alcGetString(device, alcGetError(device)));
+		startup->threadFunction();
 	}
+
+	// Publish the context only on the thread registering love.audio.
+	if (!startup->device)
+		throw love::Exception("Could not open device.");
+	if (!startup->context)
+		throw love::Exception("Could not create context: %s", alcGetString(startup->device, alcGetError(startup->device)));
+	if (!alcMakeContextCurrent(startup->context))
+		throw love::Exception("Could not make context current: %s", alcGetString(startup->device, alcGetError(startup->device)));
+
+	device = startup->device;
+	context = startup->context;
+	hasHRTFExtension = startup->hasHRTFExtension;
 
 #ifdef ALC_EXT_EFX
 	initializeEFX();
@@ -200,11 +216,11 @@ Audio::Audio()
 #endif
 
 		alcMakeContextCurrent(nullptr);
-		alcDestroyContext(context);
-		alcCloseDevice(device);
 		throw;
 	}
 
+	startup->device = nullptr;
+	startup->context = nullptr;
 	poolThread = new PoolThread(pool);
 	poolThread->start();
 	
@@ -258,40 +274,39 @@ Audio::~Audio()
 	alcCloseDevice(device);
 }
 
-std::vector<ALint> Audio::computeContextAttribs()
+std::array<ALint, 8> Audio::computeContextAttribs(bool hasHRTFExtension, const Audio *settings)
 {
-	std::vector<ALint> attribs;
+	// At most three attribute pairs followed by the zero terminator.
+	std::array<ALint, 8> attribs = {};
+	size_t n = 0;
 
 #ifdef ALC_EXT_EFX
-	attribs.push_back(ALC_MAX_AUXILIARY_SENDS);
-	attribs.push_back(MAX_REQUESTED_SOURCE_EFFECTS);
+	attribs[n++] = ALC_MAX_AUXILIARY_SENDS;
+	attribs[n++] = MAX_REQUESTED_SOURCE_EFFECTS;
 #endif
 
 #ifdef ALC_SOFT_HRTF
 	if (hasHRTFExtension)
 	{
-		attribs.push_back(ALC_HRTF_SOFT);
-		attribs.push_back(requestEnableHRTF ? AL_TRUE : AL_FALSE);
-		if (!requestedHRTFFilter.empty())
+		attribs[n++] = ALC_HRTF_SOFT;
+		attribs[n++] = settings && settings->requestEnableHRTF ? AL_TRUE : AL_FALSE;
+		if (settings && !settings->requestedHRTFFilter.empty())
 		{
 			std::vector<std::string> filters;
-			getOutputSpatializationFilters(filters);
+			settings->getOutputSpatializationFilters(filters);
 
 			for (size_t i = 0; i < filters.size(); i++)
 			{
-				if (filters[i] == requestedHRTFFilter)
+				if (filters[i] == settings->requestedHRTFFilter)
 				{
-					attribs.push_back(ALC_HRTF_ID_SOFT);
-					attribs.push_back((int)i);
+					attribs[n++] = ALC_HRTF_ID_SOFT;
+					attribs[n++] = (int)i;
 					break;
 				}
 			}
 		}
 	}
 #endif
-
-	attribs.push_back(0);
-	attribs.push_back(0);
 
 	return attribs;
 }
@@ -443,7 +458,7 @@ void Audio::setPlaybackDevice(const char *name)
 		return;
 	}
 
-	std::vector<ALint> attribs = computeContextAttribs();
+	auto attribs = computeContextAttribs(hasHRTFExtension, this);
 
 	if (alcReopenDeviceSOFT(device, (const ALCchar *) name, attribs.data()) == ALC_FALSE)
 		throw love::Exception("Cannot set output device: %s", alcGetString(device, alcGetError(device)));
@@ -763,7 +778,7 @@ bool Audio::setOutputSpatialization(bool enable, const char *filter)
 		if (alcResetDeviceSOFT == nullptr)
 			return false;
 
-		std::vector<ALint> attribs = computeContextAttribs();
+		auto attribs = computeContextAttribs(hasHRTFExtension, this);
 		return alcResetDeviceSOFT(device, attribs.data()) != AL_FALSE;
 	}
 #endif
