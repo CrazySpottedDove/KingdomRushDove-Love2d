@@ -93,14 +93,9 @@ static PHYSFS_Io *doOpen(void *opaque, const char *name, const int mode)
     CVT_TO_DEPENDENT(f, opaque, name);
     BAIL_IF_ERRPASS(!f, NULL);
 
+    /* Dove: keep the native open error. A failed open is routine when
+       searching an overlay directory before the mounted game archive. */
     io = __PHYSFS_createNativeIo(f, mode);
-    if (io == NULL)
-    {
-        const PHYSFS_ErrorCode err = PHYSFS_getLastErrorCode();
-        PHYSFS_Stat statbuf;
-        __PHYSFS_platformStat(f, &statbuf, 0);  /* !!! FIXME: why are we stating here? */
-        PHYSFS_setErrorCode(err);
-    } /* if */
 
     __PHYSFS_smallFree(f);
 
