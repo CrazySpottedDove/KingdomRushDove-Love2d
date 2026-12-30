@@ -34,7 +34,7 @@
 
 // C++
 #include <string>
-#include <regex>
+#include <string_view>
 #include <sstream>
 
 namespace love
@@ -496,15 +496,25 @@ static bool textSearch(const std::string &src, const std::string &str, const std
 	return false;
 }
 
-static bool regexSearch(const std::string &src, const std::string &rstr, const std::vector<Range> &comments)
-{
-	std::regex r(rstr);
+static constexpr const char *whitespace = " \t\n\r\f\v";
 
-	for (auto it = std::sregex_iterator(src.begin(), src.end(), r); it != std::sregex_iterator(); it++)
+// Match a return type, required whitespace, the function name and an
+// opening parenthesis. Keep the same entry point precedence as before.
+static bool hasEntryPoint(const std::string &src, std::string_view type, std::string_view name,
+                          const std::vector<Range> &comments)
+{
+	size_t start = 0;
+	while ((start = src.find(type, start)) != std::string::npos)
 	{
-		const std::smatch &m = *it;
-		if (!inComment(m.position(), comments))
-			return true;
+		size_t end = start + type.size();
+		size_t pos = src.find_first_not_of(whitespace, end);
+		if (pos != std::string::npos && pos != end && src.compare(pos, name.size(), name) == 0)
+		{
+			pos = src.find_first_not_of(whitespace, pos + name.size());
+			if (pos != std::string::npos && src[pos] == '(' && !inComment(start, comments))
+				return true;
+		}
+		start = end;
 	}
 
 	return false;
@@ -512,20 +522,27 @@ static bool regexSearch(const std::string &src, const std::string &rstr, const s
 
 static Shader::Language getTargetLanguage(const std::string &src)
 {
-	std::regex r("^\\s*#pragma language (\\w+)");
-	std::smatch m;
-	std::string langstr = std::regex_search(src, m, r) && m.size() > 1 ? m[1] : std::string("glsl3");
+	constexpr std::string_view pragma = "#pragma language ";
+	size_t start = src.find_first_not_of(whitespace);
+	if (start == std::string::npos || src.compare(start, pragma.size(), pragma) != 0)
+		return Shader::LANGUAGE_GLSL3;
+
+	start += pragma.size();
+	size_t end = src.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", start);
+	if (start == src.size() || end == start)
+		return Shader::LANGUAGE_GLSL3;
+
 	Shader::Language lang = Shader::LANGUAGE_MAX_ENUM;
-	Shader::getConstant(langstr.c_str(), lang);
+	Shader::getConstant(src.substr(start, end - start).c_str(), lang);
 	return lang;
 }
 
 static Shader::EntryPoint getVertexEntryPoint(const std::string &src, const std::vector<Range> &comments)
 {
-	if (regexSearch(src, "void\\s+vertexmain\\s*\\(", comments))
+	if (hasEntryPoint(src, "void", "vertexmain", comments))
 		return Shader::ENTRYPOINT_RAW;
 
-	if (regexSearch(src, "vec4\\s+position\\s*\\(", comments))
+	if (hasEntryPoint(src, "vec4", "position", comments))
 		return Shader::ENTRYPOINT_HIGHLEVEL;
 
 	return Shader::ENTRYPOINT_NONE;
@@ -535,13 +552,13 @@ static Shader::EntryPoint getPixelEntryPoint(const std::string &src, const std::
 {
 	mrt = false;
 
-	if (regexSearch(src, "void\\s+pixelmain\\s*\\(", comments))
+	if (hasEntryPoint(src, "void", "pixelmain", comments))
 		return Shader::ENTRYPOINT_RAW;
 
-	if (regexSearch(src, "vec4\\s+effect\\s*\\(", comments))
+	if (hasEntryPoint(src, "vec4", "effect", comments))
 		return Shader::ENTRYPOINT_HIGHLEVEL;
 
-	if (regexSearch(src, "void\\s+effect\\s*\\(", comments))
+	if (hasEntryPoint(src, "void", "effect", comments))
 	{
 		if (textSearch(src, "love_RenderTargets", comments) || textSearch(src, "love_Canvases", comments))
 			mrt = true;
@@ -553,7 +570,7 @@ static Shader::EntryPoint getPixelEntryPoint(const std::string &src, const std::
 
 static Shader::EntryPoint getComputeEntryPoint(const std::string &src, const std::vector<Range> &comments)
 {
-	if (regexSearch(src, "void\\s+computemain\\s*\\(", comments))
+	if (hasEntryPoint(src, "void", "computemain", comments))
 		return Shader::ENTRYPOINT_RAW;
 
 	return Shader::ENTRYPOINT_NONE;

@@ -1928,6 +1928,15 @@ love.test.graphics.validateShader = function(test)
   -- check real code 
   status, _ = love.graphics.validateShader(true, pixelcode, vertexcode)
   test:assertTrue(status, 'check valid shader code')
+
+  local comments = '// void pixelmain()\n/* void vertexmain() */\n'
+  local spaced = pixelcode:gsub('vec4 effect%(', 'vec4\t\neffect  (')
+  status = love.graphics.validateShader(true, ' \n#pragma language glsl3\n' .. comments .. spaced, vertexcode)
+  test:assertTrue(status, 'skip commented entry points and allow whitespace')
+  status = love.graphics.validateShader(true, comments .. 'vec4 effectExtra() {}')
+  test:assertFalse(status, 'reject entry point prefixes')
+  status = love.graphics.validateShader(true, '#pragma language unknown_9\n' .. pixelcode, vertexcode)
+  test:assertFalse(status, 'reject unsupported languages')
 end
 
 
