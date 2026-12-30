@@ -752,9 +752,21 @@ bool Shader::hasStage(ShaderStageType stage)
 	return stages[stage] != nullptr;
 }
 
+Shader *Shader::getStandardShader(StandardShader type)
+{
+	Shader *&shader = standardShaders[type];
+	if (!shader)
+	{
+		auto gfx = Module::getInstance<Graphics>(Module::M_GRAPHICS);
+		shader = gfx->newShader({getDefaultCode(type, SHADERSTAGE_VERTEX), getDefaultCode(type, SHADERSTAGE_PIXEL)}, {});
+	}
+	return shader;
+}
+
 void Shader::attachDefault(StandardShader defaultType)
 {
-	Shader *defaultshader = standardShaders[defaultType];
+	// The default shader may already have been released during shutdown.
+	Shader *defaultshader = defaultType == STANDARD_DEFAULT ? standardShaders[STANDARD_DEFAULT] : getStandardShader(defaultType);
 
 	if (defaultshader == nullptr)
 	{

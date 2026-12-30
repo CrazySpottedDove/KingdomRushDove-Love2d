@@ -217,6 +217,8 @@ public:
 	 **/
 	virtual void attach() = 0;
 
+	static Shader *getStandardShader(StandardShader type);
+
 	/**
 	 * Attach a default shader.
 	 **/

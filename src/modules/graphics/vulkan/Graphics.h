@@ -302,7 +302,7 @@ public:
 
 	VkPipeline createGraphicsPipeline(Shader *shader, const GraphicsPipelineConfigurationCore &configuration, const GraphicsPipelineConfigurationNoDynamicState *noDynamicStateConfiguration);
 
-	uint32 getDeviceApiVersion() const { return deviceApiVersion; }
+	uint32 getDeviceApiVersion() const { return deviceProperties.apiVersion; }
 
 	uint64 getRealFrameIndex() const { return realFrameIndex; }
 
@@ -331,9 +331,18 @@ private:
 		int referenceCount = 0;
 	};
 
+	struct DeviceCandidate
+	{
+		VkPhysicalDevice device;
+		VkPhysicalDeviceProperties properties;
+		OptionalDeviceExtensions extensions;
+		int rating;
+	};
+
 	bool checkValidationSupport();
-	void pickPhysicalDevice();
-	int rateDeviceSuitability(VkPhysicalDevice device, bool querySwapChain);
+	void enumerateDevices();
+	SwapChainSupportDetails pickPhysicalDevice();
+	int rateDeviceSuitability(DeviceCandidate &candidate);
 	QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
 	void createLogicalDevice();
 	void createPipelineCache();
@@ -345,11 +354,10 @@ private:
 	VkPresentModeKHR chooseSwapPresentMode(const std::vector<VkPresentModeKHR> &availablePresentModes);
 	VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR &capabilities);
 	VkCompositeAlphaFlagBitsKHR chooseCompositeAlpha(const VkSurfaceCapabilitiesKHR &capabilities);
-	void createSwapChain();
+	void createSwapChain(const SwapChainSupportDetails &swapChainSupport);
 	void createImageViews();
 	VkFramebuffer createFramebuffer(FramebufferConfiguration &configuration);
 	VkFramebuffer getFramebuffer(FramebufferConfiguration &configuration);
-	void createDefaultShaders();
 	VkRenderPass createRenderPass(RenderPassConfiguration &configuration);
 	VkRenderPass getRenderPass(RenderPassConfiguration &configuration);
 	void createColorResources();
@@ -388,7 +396,10 @@ private:
 
 	VkInstance instance = VK_NULL_HANDLE;
 	VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-	uint32_t deviceApiVersion = VK_API_VERSION_1_0;
+	std::vector<DeviceCandidate> deviceCandidates;
+	VkPhysicalDeviceProperties deviceProperties{};
+	VkPhysicalDeviceFeatures supportedDeviceFeatures{};
+	QueueFamilyIndices queueFamilies;
 	VkDevice device = VK_NULL_HANDLE; 
 	OptionalInstanceExtensions optionalInstanceExtensions;
 	OptionalDeviceExtensions optionalDeviceExtensions;

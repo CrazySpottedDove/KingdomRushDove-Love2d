@@ -614,6 +614,10 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 			sdlflags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 
 		Uint32 createflags = sdlflags & (~SDL_WINDOW_FULLSCREEN);
+#ifdef LOVE_WINDOWS
+		// Let SDL apply the pending position and fullscreen style on first show.
+		createflags |= SDL_WINDOW_HIDDEN;
+#endif
 
 		if (!createWindowAndContext(x, y, width, height, createflags, renderer))
 			return false;
@@ -643,7 +647,18 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 	if (this->settings.displayindex != f.displayindex || f.useposition || f.centered)
 		SDL_SetWindowPosition(window, x, y);
 
-	SDL_RaiseWindow(window);
+#ifdef LOVE_WINDOWS
+	if (needsetmode)
+	{
+		if (!SDL_ShowWindow(window))
+		{
+			close(false);
+			return false;
+		}
+	}
+	else
+#endif
+		SDL_RaiseWindow(window);
 
 	setVSync(f.vsync);
 

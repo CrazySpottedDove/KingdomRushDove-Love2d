@@ -198,26 +198,9 @@ Graphics::Graphics()
 
 	volkLoadInstance(instance);
 
-	uint32_t deviceCount = 0;
-	vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
-
-	int maxScore = 0;
-
-	if (deviceCount > 0)
-	{
-		std::vector<VkPhysicalDevice> devices(deviceCount);
-		vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
-
-		// This is imperfect because we can't query a swap chain at this point.
-		// In theory it could cause a device to have a non-zero score here and
-		// no devices to have a non-zero score later in setMode, but hopefully
-		// that won't happen in practice...
-		for (const auto &device : devices)
-			maxScore = std::max(maxScore, rateDeviceSuitability(device, false));
-	}
-
-	// Exit here if there are no suitable devices, to let other backends take over.
-	if (maxScore == 0)
+	// Reject unsupported devices before choosing Vulkan over another backend.
+	enumerateDevices();
+	if (deviceCandidates.empty())
 	{
 		vkDestroyInstance(instance, nullptr);
 		SDL_Vulkan_UnloadLibrary();
@@ -720,9 +703,9 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 
 		createSurface(true);
 
+		auto support = createBaseObjects ? pickPhysicalDevice() : querySwapChainSupport(physicalDevice);
 		if (createBaseObjects)
 		{
-			pickPhysicalDevice();
 			createLogicalDevice();
 			createPipelineCache();
 			initVMA();
@@ -731,7 +714,7 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 
 		msaaSamples = getMsaaCount(settings.msaa);
 
-		createSwapChain();
+		createSwapChain(support);
 		createImageViews();
 		createColorResources();
 		createDepthResources();
@@ -798,8 +781,7 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 				vkCmdBindVertexBuffers(commandBuffers.at(currentFrame), DEFAULT_VERTEX_BUFFER_BINDING, 1, &buffer, &offset);
 			}
 
-			createDefaultShaders();
-			Shader::current = Shader::standardShaders[Shader::StandardShader::STANDARD_DEFAULT];
+			Shader::current = Shader::getStandardShader(Shader::STANDARD_DEFAULT);
 			createQuadIndexBuffer();
 			createFanIndexBuffer();
 
@@ -827,8 +809,7 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 
 void Graphics::initCapabilities()
 {
-	VkPhysicalDeviceFeatures features;
-	vkGetPhysicalDeviceFeatures(physicalDevice, &features);
+	const auto &features = supportedDeviceFeatures;
 	capabilities.features[FEATURE_MULTI_RENDER_TARGET_FORMATS] = true;
 	capabilities.features[FEATURE_CLAMP_ZERO] = true;
 	capabilities.features[FEATURE_CLAMP_ONE] = true;
@@ -847,9 +828,7 @@ void Graphics::initCapabilities()
 	capabilities.features[FEATURE_SHADER_LAYER] = optionalDeviceExtensions.shaderOutputLayer;
 	static_assert(FEATURE_MAX_ENUM == 16, "Graphics::initCapabilities must be updated when adding a new graphics feature!");
 
-	VkPhysicalDeviceProperties properties;
-	vkGetPhysicalDeviceProperties(physicalDevice, &properties);
-
+	const auto &properties = deviceProperties;
 	capabilities.limits[LIMIT_POINT_SIZE] = properties.limits.pointSizeRange[1];
 	capabilities.limits[LIMIT_TEXTURE_SIZE] = properties.limits.maxImageDimension2D;
 	capabilities.limits[LIMIT_TEXTURE_LAYERS] = properties.limits.maxImageArrayLayers;
@@ -948,9 +927,6 @@ bool Graphics::usesGLSLES() const
 
 Graphics::RendererInfo Graphics::getRendererInfo() const
 {
-	VkPhysicalDeviceProperties deviceProperties;
-	vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
-
 	Graphics::RendererInfo info;
 
 	info.name = "Vulkan";
@@ -1693,52 +1669,58 @@ bool Graphics::checkValidationSupport()
 	return true;
 }
 
-void Graphics::pickPhysicalDevice()
+void Graphics::enumerateDevices()
 {
-	struct DeviceRating
+	uint32_t count = 0;
+	vkEnumeratePhysicalDevices(instance, &count, nullptr);
+	if (!count)
+		return;
+
+	std::vector<VkPhysicalDevice> devices(count);
+	vkEnumeratePhysicalDevices(instance, &count, devices.data());
+	for (uint32_t i = 0; i < count; i++)
 	{
-		VkPhysicalDevice device;
-		size_t deviceIndex;
-		int rating;
-	};
-
-	uint32_t deviceCount = 0;
-	vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
-
-	if (deviceCount == 0)
-		throw love::Exception("failed to find GPUs with Vulkan support");
-
-	std::vector<VkPhysicalDevice> devices(deviceCount);
-	vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
-
-	std::vector<DeviceRating> candidates;
-
-	for (size_t i = 0; i < devices.size(); i++)
-	{
-		DeviceRating r = {};
-		r.device = devices[i];
-		r.deviceIndex = i;
-		r.rating = rateDeviceSuitability(devices[i], true);
-		candidates.push_back(r);
+		DeviceCandidate candidate{};
+		candidate.device = devices[i];
+		candidate.rating = rateDeviceSuitability(candidate);
+		if (candidate.rating > 0)
+			deviceCandidates.push_back(candidate);
 	}
 
-	std::sort(candidates.begin(), candidates.end(), [](const DeviceRating &a, const DeviceRating &b) -> bool
+	std::stable_sort(deviceCandidates.begin(), deviceCandidates.end(), [](const DeviceCandidate &a, const DeviceCandidate &b)
 	{
-		if (a.rating != b.rating)
-			return a.rating > b.rating;
-		return a.deviceIndex < b.deviceIndex;
+		return a.rating > b.rating;
 	});
+}
 
-	if (!candidates.empty() && candidates[0].rating > 0)
-		physicalDevice = candidates[0].device;
-	else
+SwapChainSupportDetails Graphics::pickPhysicalDevice()
+{
+	// On a window reopen the set of available GPUs may have changed.
+	if (deviceCandidates.empty())
+		enumerateDevices();
+
+	SwapChainSupportDetails support;
+	for (const auto &candidate : deviceCandidates)
+	{
+		queueFamilies = findQueueFamilies(candidate.device);
+		if (!queueFamilies.isComplete())
+			continue;
+
+		support = querySwapChainSupport(candidate.device);
+		if (support.formats.empty() || support.presentModes.empty())
+			continue;
+
+		physicalDevice = candidate.device;
+		deviceProperties = candidate.properties;
+		optionalDeviceExtensions = candidate.extensions;
+		break;
+	}
+	deviceCandidates.clear();
+
+	if (physicalDevice == VK_NULL_HANDLE)
 		throw love::Exception("Vulkan: failed to find a suitable GPU.");
 
-	VkPhysicalDeviceProperties properties;
-	vkGetPhysicalDeviceProperties(physicalDevice, &properties);
-	minUniformBufferOffsetAlignment = properties.limits.minUniformBufferOffsetAlignment;
-	deviceApiVersion = properties.apiVersion;
-
+	minUniformBufferOffsetAlignment = deviceProperties.limits.minUniformBufferOffsetAlignment;
 	depthStencilFormat = findDepthFormat();
 	switch (depthStencilFormat)
 	{
@@ -1752,143 +1734,11 @@ void Graphics::pickPhysicalDevice()
 		throw love::Exception("Failed to convert vulkan depth/stencil swapchain pixel format %d to love PixelFormat.", depthStencilFormat);
 		break;
 	}
+	return support;
 }
 
-// if the score is nonzero then the device is suitable.
-// A higher rating means generally better performance
-// if the score is 0 the device is unsuitable
-int Graphics::rateDeviceSuitability(VkPhysicalDevice device, bool querySwapChain)
+static void findOptionalDeviceExtensions(const std::vector<VkExtensionProperties> &availableExtensions, OptionalDeviceExtensions &optionalDeviceExtensions)
 {
-	VkPhysicalDeviceProperties deviceProperties = {};
-	VkPhysicalDeviceFeatures deviceFeatures = {};
-	vkGetPhysicalDeviceProperties(device, &deviceProperties);
-	vkGetPhysicalDeviceFeatures(device, &deviceFeatures);
-
-	uint32_t extensionCount = 0;
-	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
-
-	std::vector<VkExtensionProperties> availableExtensions(extensionCount);
-	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, availableExtensions.data());
-
-	bool hasMSFTLayeredDriver = false;
-	for (const auto &extension : availableExtensions)
-	{
-		if (strcmp(extension.extensionName, VK_MSFT_LAYERED_DRIVER_EXTENSION_NAME) == 0)
-		{
-			hasMSFTLayeredDriver = true;
-			break;
-		}
-	}
-
-	VkPhysicalDeviceProperties2 deviceProperties2{};
-	deviceProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-
-	VkPhysicalDeviceLayeredDriverPropertiesMSFT layeredDriverProperties{};
-	layeredDriverProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_DRIVER_PROPERTIES_MSFT;
-
-	if (deviceProperties.apiVersion >= VK_API_VERSION_1_1)
-	{
-		if (hasMSFTLayeredDriver)
-			deviceProperties2.pNext = &layeredDriverProperties;
-
-		vkGetPhysicalDeviceProperties2(device, &deviceProperties2);
-	}
-
-	int score = 2;
-
-	// optional
-
-	if (deviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-		score += isLowPowerPreferred() ? 100 : 1000;
-	if (deviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-		score += isLowPowerPreferred() ? 1000 : 100;
-	if (deviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
-		score += 10;
-
-	// Reduce the score if this is something like Vulkan-on-D3D12 rather than a native driver.
-	if (hasMSFTLayeredDriver && layeredDriverProperties.underlyingAPI != VK_LAYERED_DRIVER_UNDERLYING_API_NONE_MSFT)
-		score /= 2;
-
-	// definitely needed
-
-	if (deviceProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
-	{
-		if (!SDL_GetHintBoolean("LOVE_GRAPHICS_VULKAN_ALLOW_SOFTWARE", false))
-			score = 0;
-	}
-
-	QueueFamilyIndices indices = findQueueFamilies(device);
-	if (!indices.isComplete() && (querySwapChain || !indices.graphicsFamily.hasValue))
-		score = 0;
-
-	std::set<std::string> missingExtensions(deviceExtensions.begin(), deviceExtensions.end());
-
-	for (const auto &extension : availableExtensions)
-		missingExtensions.erase(extension.extensionName);
-
-	if (!missingExtensions.empty())
-		score = 0;
-
-	if (missingExtensions.empty() && querySwapChain)
-	{
-		auto swapChainSupport = querySwapChainSupport(device);
-		bool swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
-		if (!swapChainAdequate)
-			score = 0;
-	}
-
-#ifdef LOVE_ANDROID
-	// Attempt to reduce potential driver bugs on Android by not allowing Vulkan
-	// if the device only supports Vulkan 1.0.
-	if (deviceProperties.apiVersion < VK_API_VERSION_1_1)
-		score = 0;
-#endif
-
-	return score;
-}
-
-QueueFamilyIndices Graphics::findQueueFamilies(VkPhysicalDevice device)
-{
-	QueueFamilyIndices indices;
-
-	uint32_t queueFamilyCount = 0;
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
-
-	std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
-
-	int i = 0;
-	for (const auto &queueFamily : queueFamilies)
-	{
-		if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && (queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT))
-			indices.graphicsFamily = i;
-
-		if (surface != VK_NULL_HANDLE)
-		{
-			VkBool32 presentSupport = false;
-			vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &presentSupport);
-
-			if (presentSupport)
-				indices.presentFamily = i;
-		}
-
-		if (indices.isComplete())
-			break;
-
-		i++;
-	}
-
-	return indices;
-}
-
-static void findOptionalDeviceExtensions(VkPhysicalDevice physicalDevice, OptionalDeviceExtensions &optionalDeviceExtensions)
-{
-	uint32_t extensionCount;
-	vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, nullptr);
-
-	std::vector<VkExtensionProperties> availableExtensions(extensionCount);
-	vkEnumerateDeviceExtensionProperties(physicalDevice, nullptr, &extensionCount, availableExtensions.data());
-
 	for (const auto &extension : availableExtensions)
 	{
 		if (strcmp(extension.extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) == 0)
@@ -1914,9 +1764,127 @@ static void findOptionalDeviceExtensions(VkPhysicalDevice physicalDevice, Option
 	}
 }
 
+// if the score is nonzero then the device is suitable.
+// A higher rating means generally better performance
+// if the score is 0 the device is unsuitable
+int Graphics::rateDeviceSuitability(DeviceCandidate &candidate)
+{
+	auto device = candidate.device;
+	auto &properties = candidate.properties;
+	vkGetPhysicalDeviceProperties(device, &properties);
+
+	uint32_t extensionCount = 0;
+	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
+
+	std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, availableExtensions.data());
+
+	bool hasMSFTLayeredDriver = false;
+	for (const auto &extension : availableExtensions)
+	{
+		if (strcmp(extension.extensionName, VK_MSFT_LAYERED_DRIVER_EXTENSION_NAME) == 0)
+		{
+			hasMSFTLayeredDriver = true;
+			break;
+		}
+	}
+
+	VkPhysicalDeviceProperties2 deviceProperties2{};
+	deviceProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+
+	VkPhysicalDeviceLayeredDriverPropertiesMSFT layeredDriverProperties{};
+	layeredDriverProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LAYERED_DRIVER_PROPERTIES_MSFT;
+
+	if (hasMSFTLayeredDriver && properties.apiVersion >= VK_API_VERSION_1_1)
+	{
+		deviceProperties2.pNext = &layeredDriverProperties;
+		vkGetPhysicalDeviceProperties2(device, &deviceProperties2);
+	}
+
+	int score = 2;
+
+	// optional
+
+	if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+		score += isLowPowerPreferred() ? 100 : 1000;
+	if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+		score += isLowPowerPreferred() ? 1000 : 100;
+	if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
+		score += 10;
+
+	// Reduce the score if this is something like Vulkan-on-D3D12 rather than a native driver.
+	if (hasMSFTLayeredDriver && layeredDriverProperties.underlyingAPI != VK_LAYERED_DRIVER_UNDERLYING_API_NONE_MSFT)
+		score /= 2;
+
+	// definitely needed
+
+	if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+	{
+		if (!SDL_GetHintBoolean("LOVE_GRAPHICS_VULKAN_ALLOW_SOFTWARE", false))
+			score = 0;
+	}
+
+	if (!findQueueFamilies(device).graphicsFamily.hasValue)
+		score = 0;
+
+	std::set<std::string> missingExtensions(deviceExtensions.begin(), deviceExtensions.end());
+
+	for (const auto &extension : availableExtensions)
+		missingExtensions.erase(extension.extensionName);
+
+	if (!missingExtensions.empty())
+		score = 0;
+
+#ifdef LOVE_ANDROID
+	// Attempt to reduce potential driver bugs on Android by not allowing Vulkan
+	// if the device only supports Vulkan 1.0.
+	if (properties.apiVersion < VK_API_VERSION_1_1)
+		score = 0;
+#endif
+
+	if (score > 0)
+		findOptionalDeviceExtensions(availableExtensions, candidate.extensions);
+
+	return score;
+}
+
+QueueFamilyIndices Graphics::findQueueFamilies(VkPhysicalDevice device)
+{
+	QueueFamilyIndices indices;
+
+	uint32_t queueFamilyCount = 0;
+	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
+
+	std::vector<VkQueueFamilyProperties> families(queueFamilyCount);
+	vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, families.data());
+
+	int i = 0;
+	for (const auto &queueFamily : families)
+	{
+		if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && (queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT))
+			indices.graphicsFamily = i;
+
+		if (surface != VK_NULL_HANDLE)
+		{
+			VkBool32 presentSupport = false;
+			vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &presentSupport);
+
+			if (presentSupport)
+				indices.presentFamily = i;
+		}
+
+		if (indices.isComplete())
+			break;
+
+		i++;
+	}
+
+	return indices;
+}
+
 void Graphics::createLogicalDevice()
 {
-	QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+	const auto &indices = queueFamilies;
 
 	std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
 	std::set<uint32_t> uniqueQueueFamilies = {
@@ -1935,8 +1903,6 @@ void Graphics::createLogicalDevice()
 		queueCreateInfos.push_back(queueCreateInfo);
 	}
 
-	findOptionalDeviceExtensions(physicalDevice, optionalDeviceExtensions);
-
 	// sanity check for dependencies.
 
 	if (optionalDeviceExtensions.extendedDynamicState && !optionalInstanceExtensions.physicalDeviceProperties2)
@@ -1947,12 +1913,11 @@ void Graphics::createLogicalDevice()
 		optionalDeviceExtensions.memoryBudget = false;
 	if (optionalDeviceExtensions.spirv14 && !optionalDeviceExtensions.shaderFloatControls)
 		optionalDeviceExtensions.spirv14 = false;
-	if (optionalDeviceExtensions.spirv14 && deviceApiVersion < VK_API_VERSION_1_1)
+	if (optionalDeviceExtensions.spirv14 && deviceProperties.apiVersion < VK_API_VERSION_1_1)
 		optionalDeviceExtensions.spirv14 = false;
 	if (optionalDeviceExtensions.fullscreenExclusive && !optionalInstanceExtensions.surfaceCapabilities2)
 		optionalDeviceExtensions.fullscreenExclusive = false;
 
-	VkPhysicalDeviceFeatures supportedDeviceFeatures = {};
 	vkGetPhysicalDeviceFeatures(physicalDevice, &supportedDeviceFeatures);
 	optionalDeviceFeatures.fillModeNonSolid = supportedDeviceFeatures.fillModeNonSolid;
 	optionalDeviceFeatures.samplerAnisotropy = supportedDeviceFeatures.samplerAnisotropy;
@@ -1988,7 +1953,7 @@ void Graphics::createLogicalDevice()
 	if (optionalDeviceExtensions.fullscreenExclusive)
 		enabledExtensions.push_back(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
 #endif
-	if (deviceApiVersion >= VK_API_VERSION_1_1)
+	if (deviceProperties.apiVersion >= VK_API_VERSION_1_1)
 		enabledExtensions.push_back(VK_KHR_BIND_MEMORY_2_EXTENSION_NAME);
 
 	createInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
@@ -2031,7 +1996,7 @@ void Graphics::createPipelineCache()
 void Graphics::initVMA()
 {
 	VmaAllocatorCreateInfo allocatorCreateInfo = {};
-	allocatorCreateInfo.vulkanApiVersion = deviceApiVersion;
+	allocatorCreateInfo.vulkanApiVersion = deviceProperties.apiVersion;
 	allocatorCreateInfo.physicalDevice = physicalDevice;
 	allocatorCreateInfo.device = device;
 	allocatorCreateInfo.instance = instance;
@@ -2131,10 +2096,8 @@ SwapChainSupportDetails Graphics::querySwapChainSupport(VkPhysicalDevice device)
 	return details;
 }
 
-void Graphics::createSwapChain()
+void Graphics::createSwapChain(const SwapChainSupportDetails &swapChainSupport)
 {
-	SwapChainSupportDetails swapChainSupport = querySwapChainSupport(physicalDevice);
-
 	VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
 	VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupport.presentModes);
 	VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities);
@@ -2157,7 +2120,7 @@ void Graphics::createSwapChain()
 		createInfo.imageArrayLayers = 1;
 		createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
-		QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+		const auto &indices = queueFamilies;
 		uint32_t queueFamilyIndices[] = { indices.graphicsFamily.value, indices.presentFamily.value };
 
 		if (indices.graphicsFamily.value != indices.presentFamily.value)
@@ -2497,22 +2460,6 @@ void Graphics::cleanupFramebuffers(VkImageView imageView, PixelFormat format)
 		else
 		{
 			++it;
-		}
-	}
-}
-
-void Graphics::createDefaultShaders()
-{
-	for (int i = 0; i < Shader::STANDARD_MAX_ENUM; i++)
-	{
-		auto stype = (Shader::StandardShader)i;
-
-		if (!Shader::standardShaders[i])
-		{
-			std::vector<std::string> stages;
-			stages.push_back(Shader::getDefaultCode(stype, SHADERSTAGE_VERTEX));
-			stages.push_back(Shader::getDefaultCode(stype, SHADERSTAGE_PIXEL));
-			Shader::standardShaders[i] = newShader(stages, {});
 		}
 	}
 }
@@ -3359,10 +3306,7 @@ VkPipeline Graphics::createGraphicsPipeline(Shader *shader, const GraphicsPipeli
 
 VkSampleCountFlagBits Graphics::getMsaaCount(int requestedMsaa) const
 {
-	VkPhysicalDeviceProperties physicalDeviceProperties;
-	vkGetPhysicalDeviceProperties(physicalDevice, &physicalDeviceProperties);
-
-	VkSampleCountFlags counts = physicalDeviceProperties.limits.framebufferColorSampleCounts & physicalDeviceProperties.limits.framebufferDepthSampleCounts;
+	VkSampleCountFlags counts = deviceProperties.limits.framebufferColorSampleCounts & deviceProperties.limits.framebufferDepthSampleCounts;
 
 	if (counts & VK_SAMPLE_COUNT_64_BIT && requestedMsaa >= 64)
 		return VK_SAMPLE_COUNT_64_BIT;
@@ -3553,11 +3497,9 @@ void Graphics::createDepthResources()
 
 void Graphics::createCommandPool()
 {
-	QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
-
 	VkCommandPoolCreateInfo poolInfo{};
 	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-	poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily.value;
+	poolInfo.queueFamilyIndex = queueFamilies.graphicsFamily.value;
 	poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
 
 	VkResult result = vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool);
@@ -3727,7 +3669,7 @@ void Graphics::recreateSwapChain()
 		createSurface(false);
 	}
 
-	createSwapChain();
+	createSwapChain(querySwapChainSupport(physicalDevice));
 	createImageViews();
 	createColorResources();
 	createDepthResources();

@@ -119,7 +119,7 @@ void Video::draw(Graphics *gfx, const Matrix4 &m)
 	// we can't call it after requestBatchedDraw.
 	auto shader = Shader::current;
 	if (Shader::isDefaultActive())
-		shader = Shader::standardShaders[Shader::STANDARD_VIDEO];
+		shader = Shader::getStandardShader(Shader::STANDARD_VIDEO);
 
 	if (shader != nullptr)
 		shader->setVideoTextures(textures[0], textures[1], textures[2]);
