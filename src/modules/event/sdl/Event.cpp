@@ -30,7 +30,9 @@
 #include "audio/Audio.h"
 #include "common/config.h"
 #include "timer/Timer.h"
+#ifdef LOVE_ENABLE_SENSOR
 #include "sensor/sdl/Sensor.h"
+#endif
 
 #include <cmath>
 
@@ -256,7 +258,6 @@ Message *Event::convert(const SDL_Event &e)
 	vargs.reserve(4);
 
 	love::filesystem::Filesystem *filesystem = nullptr;
-	love::sensor::Sensor *sensorInstance = nullptr;
 	love::window::Window *win = Module::getInstance<window::Window>(Module::M_WINDOW);
 
 	love::keyboard::Keyboard::Key key = love::keyboard::Keyboard::KEY_UNKNOWN;
@@ -562,8 +563,10 @@ Message *Event::convert(const SDL_Event &e)
 	case SDL_EVENT_SYSTEM_THEME_CHANGED:
 		msg = new Message("themechanged");
 		break;
+#ifdef LOVE_ENABLE_SENSOR
 	case SDL_EVENT_SENSOR_UPDATE:
-		sensorInstance = Module::getInstance<sensor::Sensor>(M_SENSOR);
+	{
+		auto sensorInstance = Module::getInstance<sensor::Sensor>(M_SENSOR);
 		if (sensorInstance)
 		{
 			std::vector<void*> sensors = sensorInstance->getHandles();
@@ -594,6 +597,8 @@ Message *Event::convert(const SDL_Event &e)
 			}
 		}
 		break;
+	}
+#endif
 	default:
 		break;
 	}

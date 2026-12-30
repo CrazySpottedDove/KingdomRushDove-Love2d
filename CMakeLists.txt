@@ -36,6 +36,7 @@ if(WIN32 AND DOVE_PROFILE_STARTUP)
 		APPEND PROPERTY COMPILE_DEFINITIONS DOVE_PROFILE_STARTUP)
 endif()
 if(DOVE_PLAYER)
+	add_compile_definitions(DOVE_PLAYER)
 	if(ANDROID)
 		# The Android toolchain already enables LTO and section GC via Gradle.
 		add_link_options("-Wl,--icf=safe")
@@ -1947,7 +1948,6 @@ set(LIBLOVE_DEPENDENCIES
 	love_keyboard
 	love_math
 	love_mouse
-	love_sensor
 	love_sound
 	love_system
 	love_thread
@@ -1961,7 +1961,6 @@ set(LIBLOVE_LIBRARIES
 	love_3p_glad
 	love_3p_glslang
 	love_3p_lodepng
-	love_3p_luasocket
 	love_3p_lua53
 	love_3p_luahttps
 	love_3p_lz4
@@ -1971,6 +1970,15 @@ set(LIBLOVE_LIBRARIES
 	love_3p_wuff
 	love_3p_xxhash
 )
+# These modules are disabled in the Dove runtime, including development builds.
+set_target_properties(love_joystick_root love_joystick_sdl love_physics_root love_physics_box2d
+	love_3p_box2d love_video_root love_video_theora PROPERTIES EXCLUDE_FROM_ALL TRUE)
+if(DOVE_PLAYER)
+	set_target_properties(love_sensor_root love_sensor_sdl love_3p_luasocket PROPERTIES EXCLUDE_FROM_ALL TRUE)
+else()
+	list(APPEND LIBLOVE_DEPENDENCIES love_sensor)
+	list(APPEND LIBLOVE_LIBRARIES love_3p_luasocket)
+endif()
 if(DOVE_PLAYER AND MSVC)
 	# Prefer compact code in the shader compilers. Keep /O2 on the draw path.
 	target_compile_options(love_3p_glslang PRIVATE /Os)

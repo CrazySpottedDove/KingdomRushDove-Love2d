@@ -214,7 +214,7 @@ function love.init()
 			audio = true,
 			math = true,
 			physics = package.preload["love.physics"] ~= nil,
-			sensor = true,
+			sensor = package.preload["love.sensor"] ~= nil,
 			sound = true,
 			system = true,
 			font = true,
