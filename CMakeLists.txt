@@ -32,6 +32,7 @@ option(DOVE_PROFILE_STARTUP "Enable Windows startup timing in a profiling build"
 if(WIN32 AND DOVE_PROFILE_STARTUP)
 	set_property(SOURCE src/love.cpp src/modules/love/love.cpp src/modules/window/sdl/Window.cpp
 		src/modules/audio/openal/Audio.cpp src/modules/graphics/vulkan/Graphics.cpp
+		src/modules/audio/wrap_Audio.cpp src/modules/filesystem/Filesystem.cpp
 		src/modules/filesystem/wrap_Filesystem.cpp
 		APPEND PROPERTY COMPILE_DEFINITIONS DOVE_PROFILE_STARTUP)
 endif()

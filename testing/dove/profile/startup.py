@@ -1,5 +1,6 @@
 """Measure Windows Vulkan startup on a private desktop, with an isolated save."""
 import argparse
+from collections import Counter
 import ctypes
 import os
 from pathlib import Path
@@ -39,8 +40,12 @@ def stage(source, player, root, save, identity):
                         ("init", "local ok, err = xpcall(loaded_plugin.init, plugin_error_handler, loaded_plugin, plugin_data)")):
         if text.count(line) != 1:
             raise ValueError("Review the plugin timing points in plugin_main.lua")
+        error = "load_err" if label == "load" else "err"
+        failed = 'type(plugin) ~= "table"' if label == "load" else "not ok"
         text = text.replace(line, f'love._startupMark("plugin.{label}." .. plugin_data.config.entry)\n'
-                            + line + f'\nlove._startupMark("plugin.{label}.end")')
+                            + line + f'\nlove._startupMark("plugin.{label}.end")'
+                            + f'\nif {failed} then love._startupMark("plugin.{label}.failed." .. plugin_data.config.entry'
+                            + f""" .. "." .. (tostring({error}):match("module '([%w._-]+)' not found") or "unknown")) end""")
     path.write_text(text, encoding="utf-8")
     original = save.parent / "kingdom_rush_dove"
     for src in original.iterdir():
@@ -84,6 +89,7 @@ def measure(game, save, options, output, launcher, details):
     events = []
     costs = []
     reads, parses = [], []
+    searches = Counter()
     main_started = False
     for line in lines[1:]:
         if line.startswith("cost\t"):
@@ -93,7 +99,10 @@ def measure(game, save, options, output, launcher, details):
         ms = (int(ticks) - counter.value) * 1000 / frequency
         if label == "main.lua.begin":
             main_started = True
-        if label.startswith("load."):
+        if label.startswith("search."):
+            if main_started:
+                searches[label] += 1
+        elif label.startswith("load."):
             if not main_started:
                 continue
             if label == "load.begin":
@@ -116,9 +125,14 @@ def measure(game, save, options, output, launcher, details):
         for ms, label in events:
             print(f"{ms:.3f}\t{ms - last:.3f}\t{label}", file=f)
             last = ms
+        for label, count in sorted(searches.items()):
+            print(f"count\t{label}\t{count}", file=f)
         for row in costs:
             print(row, file=f)
     times = {label: ms for ms, label in events}
+    failures = [label for _, label in events if label.startswith(("plugin.load.failed.", "plugin.init.failed."))]
+    if failures:
+        raise ValueError(f"Plugin errors in {output}: " + ", ".join(failures))
     if "renderer.Vulkan" not in times or "map.present.end" not in times:
         raise ValueError(f"Incomplete Vulkan trace: {output}")
     print(output.name, *(f"{label}={times[label]:.1f}" for label in
