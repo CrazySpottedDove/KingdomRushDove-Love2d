@@ -149,6 +149,24 @@ local function checkBuffer(textures, shader)
 	batch:clearFrames()
 	collectgarbage("collect")
 	assert(G.getStats().textures == before, "clearFrames kept a texture alive")
+
+	-- Mix frame-backed sprites, edits and ordinary additions, then remove
+	-- the registry while the batch is the last owner of all three images.
+	commands[0].frame = batch:registerFrame(image(1), quad)
+	batch:addBuffer(data, 1)
+	batch:addBuffer(data, 1)
+	batch:setTexture(image(2), 2)
+	batch:add(image(3), 10, 0)
+	batch:clearFrames()
+	collectgarbage("collect")
+	assert(G.getStats().textures == before + 3)
+	render(function() G.draw(batch) end)
+	batch:setTexture(textures[1], 1)
+	collectgarbage("collect")
+	assert(G.getStats().textures == before + 2)
+	batch:clear()
+	collectgarbage("collect")
+	assert(G.getStats().textures == before)
 end
 
 function love.load()

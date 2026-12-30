@@ -42,7 +42,7 @@ namespace graphics
 
 love::Type SpriteBatch::type("SpriteBatch", &Drawable::type);
 
-// Dove extension. Each sprite owns its texture independently of the GPU slots.
+// Dove extension. Texture lifetimes are independent of the GPU slots.
 static constexpr int MAX_SPRITE_TEXTURES = 8;
 
 struct SpriteBatch::MultiTexture
@@ -54,8 +54,22 @@ struct SpriteBatch::MultiTexture
 	};
 	std::vector<Frame> frames;
 	StrongRef<Shader> shader;
-	std::vector<StrongRef<Texture>> textures;
+	// Submitted frames already keep their textures alive. Only individual
+	// additions and edits need per-sprite owners until clearFrames().
+	std::vector<Texture *> textures;
+	std::vector<StrongRef<Texture>> owners;
 	bool customAttributes = false;
+
+	void setTexture(int index, Texture *tex)
+	{
+		if (index >= (int) owners.size())
+			owners.resize(index + 1);
+		if (index == (int) textures.size())
+			textures.push_back(tex);
+		else
+			textures[index] = tex;
+		owners[index].set(tex);
+	}
 };
 
 std::string SpriteBatch::getMultiTextureCode()
@@ -202,10 +216,7 @@ int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
 		setBufferSize(size * 2);
 	}
 
-	if (index == -1)
-		multi->textures.emplace_back(tex);
-	else
-		multi->textures[index].set(tex);
+	multi->setTexture(index == -1 ? next : index, tex);
 
 	return addWithLayer(0, quad ? quad : tex->getQuad(), m, index);
 }
@@ -281,6 +292,13 @@ void SpriteBatch::clearFrames()
 	if (!multi)
 		throw love::Exception("clearFrames requires a multi-texture SpriteBatch.");
 
+	// Sprites remain drawable after the frame registry is discarded.
+	multi->owners.resize(next);
+	for (int i = 0; i < next; i++)
+	{
+		if (!multi->owners[i])
+			multi->owners[i].set(multi->textures[i]);
+	}
 	multi->frames.clear();
 }
 
@@ -325,7 +343,7 @@ void SpriteBatch::addBuffer(const void *data, int count)
 		}
 
 		const auto &frame = multi->frames[cmd.frame - 1];
-		multi->textures.emplace_back(frame.texture);
+		multi->textures.push_back(frame.texture);
 		const Vector2 *positions = frame.quad->getVertexPositions();
 		const Vector2 *uv = frame.quad->getVertexTexCoords();
 
@@ -363,6 +381,7 @@ void SpriteBatch::clear()
 	if (multi)
 	{
 		multi->textures.clear();
+		multi->owners.clear();
 		modified_sprites.invalidate();
 	}
 
@@ -456,7 +475,7 @@ void SpriteBatch::setTexture(Texture *tex, int index)
 		throw love::Exception("Invalid sprite index: %d", index + 1);
 
 	checkSpriteTexture(tex);
-	multi->textures[index].set(tex);
+	multi->setTexture(index, tex);
 	modified_sprites.encapsulate(index);
 }
 
@@ -641,10 +660,13 @@ void SpriteBatch::updateVertexAttributes(Graphics *gfx)
 void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
 {
 	const int end = start + count;
-	for (int i = start; i < end; i++)
+	if (gfx->isRenderTargetActive())
 	{
-		if (gfx->isRenderTargetActive(multi->textures[i]))
-			throw love::Exception("Cannot sample a texture while it is an active Canvas.");
+		for (int i = start; i < end; i++)
+		{
+			if (gfx->isRenderTargetActive(multi->textures[i]))
+				throw love::Exception("Cannot sample a texture while it is an active Canvas.");
+		}
 	}
 
 	// A user shader expects an ordinary MainTex and two-component UVs.
@@ -654,7 +676,7 @@ void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
 		{
 			Texture *tex = multi->textures[start];
 			int stop = start + 1;
-			while (stop < end && multi->textures[stop].get() == tex)
+			while (stop < end && multi->textures[stop] == tex)
 				stop++;
 			Shader::current->validateDrawState(gfx, PRIMITIVE_TRIANGLES, tex);
 			gfx->drawQuads(start, stop - start, attributesID, bufferBindings, tex);
