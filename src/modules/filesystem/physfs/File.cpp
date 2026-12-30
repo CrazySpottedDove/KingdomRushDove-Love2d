@@ -104,17 +104,17 @@ bool File::open(Mode mode)
 	if (!PHYSFS_isInit())
 		throw love::Exception("PhysFS is not initialized.");
 
-	// File must exist if read mode.
-	if ((mode == MODE_READ) && !PHYSFS_exists(filename.c_str()))
-		throw love::Exception("Could not open file %s. Does not exist.", filename.c_str());
-
 	// Check whether the write directory is set.
 	if ((mode == MODE_APPEND || mode == MODE_WRITE) && !setupWriteDirectory())
 		throw love::Exception("Could not set write directory.");
 
 	// File already open?
 	if (file != nullptr)
+	{
+		if (mode == MODE_READ && !PHYSFS_exists(filename.c_str()))
+			throw love::Exception("Could not open file %s. Does not exist.", filename.c_str());
 		return false;
+	}
 
 	PHYSFS_File *handle = nullptr;
 
@@ -135,7 +135,12 @@ bool File::open(Mode mode)
 
 	if (handle == nullptr)
 	{
-		const char *err = PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode());
+		// Only resolve the path a second time to distinguish a missing file
+		// from an unreadable one. The lookup can replace the open error.
+		auto code = PHYSFS_getLastErrorCode();
+		if (mode == MODE_READ && !PHYSFS_exists(filename.c_str()))
+			throw love::Exception("Could not open file %s. Does not exist.", filename.c_str());
+		const char *err = PHYSFS_getErrorByCode(code);
 		if (err == nullptr)
 			err = "unknown error";
 		throw love::Exception("Could not open file %s (%s)", filename.c_str(), err);
@@ -145,7 +150,7 @@ bool File::open(Mode mode)
 
 	this->mode = mode;
 
-	if (file != nullptr && !setBuffer(bufferMode, bufferSize))
+	if ((bufferMode != BUFFER_NONE || bufferSize != 0) && !setBuffer(bufferMode, bufferSize))
 	{
 		// Revert to buffer defaults if we don't successfully set the buffer.
 		bufferMode = BUFFER_NONE;
