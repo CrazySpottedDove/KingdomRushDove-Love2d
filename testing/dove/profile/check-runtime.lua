@@ -163,5 +163,38 @@ if jit.dovescan then
 else
     assert(unpin(clean))
 end
+-- Only net growth since the last completed cycle can start idle work.
+local function idle()
+    local padding = ffi.new("uint8_t[?]", 512*1024)
+    local pause = collectgarbage("setpause", 1000)
+    gc.collect()
+    local _, baseline = gc.status()
+    local small = ffi.new("uint8_t[?]", 1024*1024)
+    assert(not gc.stepFor(0.1) and not gc.status())
+    local large = ffi.new("uint8_t[?]", 2*1024*1024)
+    assert(not gc.stepFor(0) and not gc.stepFor(-1) and not gc.stepFor(0/0))
+    assert(not gc.status() and select(2, gc.status()) == baseline)
+    local before = jit.dovestats and jit.dovestats(true)
+    local done = gc.stepFor(0.000001)
+    assert(done or gc.status())
+    for i = 1, 1000 do
+        if done then break end
+        done = gc.stepFor(0.001)
+    end
+    assert(done and not gc.status() and select(2, gc.status()) == baseline+1)
+    if before then assert(jit.dovestats() > before) end
+    assert(not gc.stepFor(0.1) and not gc.status())
+    assert(not gc.step() and gc.status())
+    collectgarbage("stop")
+    assert(not gc.stepFor(0.1) and gc.status())
+    collectgarbage("restart")
+    for i = 1, 1000 do
+        if gc.stepFor(0.001) then break end
+    end
+    assert(not gc.status() and select(2, gc.status()) == baseline+2)
+    assert(padding[0] == 0 and small[0] == 0 and large[0] == 0)
+    collectgarbage("setpause", pause)
+end
+idle()
 pin({remain = true}) -- VM close must release outstanding pins.
 print("Template pinning, mutation, release and cloning OK")

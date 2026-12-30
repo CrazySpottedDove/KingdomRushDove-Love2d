@@ -108,42 +108,10 @@ index 1b74d95..25d1222 100644
  LJLIB_PUSH(top-4) LJLIB_SET(arch)
  LJLIB_PUSH(top-3) LJLIB_SET(version_num)
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index 65bff3b..cd66e41 100644
+index 6bbc5a1..6e3b83c 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
-@@ -29,6 +29,31 @@
- #include "lj_vm.h"
- #include "lj_vmevent.h"
- 
-+#if LJ_TARGET_WINDOWS
-+#include <windows.h>
-+uint64_t lj_dove_ticks(void)
-+{
-+  LARGE_INTEGER t;
-+  QueryPerformanceCounter(&t);
-+  return (uint64_t)t.QuadPart;
-+}
-+uint64_t lj_dove_frequency(void)
-+{
-+  LARGE_INTEGER f;
-+  QueryPerformanceFrequency(&f);
-+  return (uint64_t)f.QuadPart;
-+}
-+#else
-+#include <time.h>
-+uint64_t lj_dove_ticks(void)
-+{
-+  struct timespec t;
-+  clock_gettime(CLOCK_MONOTONIC, &t);
-+  return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
-+}
-+uint64_t lj_dove_frequency(void) { return 1000000000u; }
-+#endif
-+
- #define GCSTEPSIZE	1024u
- #define GCSWEEPMAX	40
- #define GCSWEEPCOST	10
-@@ -379,7 +404,7 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
+@@ -404,7 +404,7 @@ static int gc_traverse_tab(global_State *g, GCtab *t)
      }
    }
    if (weak == LJ_GC_WEAK)  /* Nothing to mark if both keys/values are weak. */
@@ -152,7 +120,7 @@ index 65bff3b..cd66e41 100644
    if (!(weak & LJ_GC_WEAKVAL)) {  /* Mark array part. */
      MSize i, asize = t->asize;
      for (i = 0; i < asize; i++)
-@@ -510,7 +535,36 @@ static size_t propagatemark(global_State *g)
+@@ -535,7 +535,36 @@ static size_t propagatemark(global_State *g)
    setgcrefr(g->gc.gray, o->gch.gclist);  /* Remove from gray list. */
    if (LJ_LIKELY(gct == ~LJ_TTAB)) {
      GCtab *t = gco2tab(o);
@@ -190,7 +158,7 @@ index 65bff3b..cd66e41 100644
        black2gray(o);  /* Keep weak tables gray. */
      return sizeof(GCtab) + sizeof(TValue) * t->asize +
  			   (t->hmask ? sizeof(Node) * (t->hmask + 1) : 0);
-@@ -528,6 +582,7 @@ static size_t propagatemark(global_State *g)
+@@ -553,6 +582,7 @@ static size_t propagatemark(global_State *g)
      setgcrefr(th->gclist, g->gc.grayagain);
      setgcref(g->gc.grayagain, o);
      black2gray(o);  /* Threads are never black. */
@@ -198,7 +166,7 @@ index 65bff3b..cd66e41 100644
      gc_traverse_thread(g, th);
      return sizeof(lua_State) + sizeof(TValue) * th->stacksize;
    } else {
-@@ -802,6 +857,7 @@ void lj_gc_freeall(global_State *g)
+@@ -827,6 +857,7 @@ void lj_gc_freeall(global_State *g)
  static void atomic(global_State *g, lua_State *L)
  {
    size_t udsize;
@@ -206,7 +174,7 @@ index 65bff3b..cd66e41 100644
  
    gc_mark_uv(g);  /* Need to remark open upvalues (the thread may be dead). */
    gc_propagate_gray(g);  /* Propagate any left-overs. */
-@@ -814,14 +870,22 @@ static void atomic(global_State *g, lua_State *L)
+@@ -839,14 +870,22 @@ static void atomic(global_State *g, lua_State *L)
    gc_mark_gcroot(g);  /* Mark GC roots (again). */
    gc_propagate_gray(g);  /* Propagate all of the above. */
  
@@ -229,7 +197,7 @@ index 65bff3b..cd66e41 100644
    /* All marking done, clear weak tables. */
    gc_clearweak(g, gcref(g->gc.weak));
  
-@@ -853,7 +917,14 @@ static size_t gc_onestep(lua_State *L)
+@@ -878,7 +917,14 @@ static size_t gc_onestep(lua_State *L)
    case GCSatomic:
      if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
        return LJ_MAX_MEM;
@@ -245,7 +213,24 @@ index 65bff3b..cd66e41 100644
      g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
      g->gc.sweepstr = 0;
      return 0;
-@@ -905,7 +976,7 @@ static size_t gc_onestep(lua_State *L)
+@@ -971,6 +1017,7 @@ int lj_gc_stepfor(lua_State *L, double seconds)
+     {
+       uint64_t end = lj_dove_ticks();
+       if (state == GCSatomic) g->gc.atomicticks = end - now;
++      if (g->dove.enabled) g->dove.phases[state] += end - now;
+       now = end;
+     }
+     if (g->gc.state == GCSpause) {
+@@ -978,12 +1025,16 @@ int lj_gc_stepfor(lua_State *L, double seconds)
+       break;
+     }
+   } while (now - start < limit);
++  if (g->dove.enabled) {
++    g->dove.gc += now - start;
++    g->dove.steps++;
++  }
+   g->vmstate = ostate;
+   return g->gc.state == GCSpause;
  }
  
  /* Perform a limited amount of incremental GC steps. */
@@ -254,7 +239,7 @@ index 65bff3b..cd66e41 100644
  {
    global_State *g = G(L);
    GCSize lim;
-@@ -917,7 +988,13 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -995,7 +1046,13 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    if (g->gc.total > g->gc.threshold)
      g->gc.debt += g->gc.total - g->gc.threshold;
    do {
@@ -266,9 +251,9 @@ index 65bff3b..cd66e41 100644
 +      *stamp = now;
 +    }
      if (g->gc.state == GCSpause) {
-       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+       gc_complete(g);
        g->vmstate = ostate;
-@@ -937,6 +1014,22 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -1014,6 +1071,22 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    }
  }
  
@@ -291,7 +276,7 @@ index 65bff3b..cd66e41 100644
  /* Ditto, but fix the stack top first. */
  void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
  {
-@@ -961,6 +1054,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
+@@ -1038,6 +1111,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
  /* Perform a full GC cycle. */
  void lj_gc_fullgc(lua_State *L)
  {
@@ -299,9 +284,9 @@ index 65bff3b..cd66e41 100644
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
    setvmstate(g, GC);
-@@ -982,6 +1076,10 @@ void lj_gc_fullgc(lua_State *L)
-   g->gc.cycles++;
-   g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+@@ -1058,6 +1132,10 @@ void lj_gc_fullgc(lua_State *L)
+   do { gc_onestep(L); } while (g->gc.state != GCSpause);
+   gc_complete(g);
    g->vmstate = ostate;
 +  if (start) {
 +    g->dove.gc += lj_dove_ticks() - start;
@@ -310,7 +295,7 @@ index 65bff3b..cd66e41 100644
  }
  
  /* -- Write barriers ------------------------------------------------------ */
-@@ -1058,6 +1156,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
+@@ -1134,6 +1212,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
    lj_assertG((nsz == 0) == (p == NULL), "allocf API violation");
    lj_assertG(checkptrGC(p),
  	     "allocated memory address %p outside required range", p);
@@ -318,7 +303,7 @@ index 65bff3b..cd66e41 100644
    g->gc.total = (g->gc.total - osz) + nsz;
    return p;
  }
-@@ -1071,6 +1170,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
+@@ -1147,6 +1226,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
      lj_err_mem(L);
    lj_assertG(checkptrGC(o),
  	     "allocated memory address %p outside required range", o);
@@ -327,20 +312,10 @@ index 65bff3b..cd66e41 100644
    setgcrefr(o->gch.nextgc, g->gc.root);
    setgcref(g->gc.root, o);
 diff --git a/src/lj_gc.h b/src/lj_gc.h
-index 4e32051..2081cdc 100644
+index 71f2243..7172b40 100644
 --- a/src/lj_gc.h
 +++ b/src/lj_gc.h
-@@ -8,6 +8,9 @@
- 
- #include "lj_obj.h"
- 
-+LJ_FUNC uint64_t lj_dove_ticks(void);
-+LJ_FUNC uint64_t lj_dove_frequency(void);
-+
- /* Garbage collector states. Order matters. */
- enum {
-   GCSpause, GCSpropagate, GCSatomic, GCSsweepstring, GCSsweep, GCSfinalize
-@@ -24,6 +27,9 @@ enum {
+@@ -27,6 +27,9 @@ enum {
  #define LJ_GC_FIXED	0x20
  #define LJ_GC_SFIXED	0x40
  
@@ -351,10 +326,10 @@ index 4e32051..2081cdc 100644
  #define LJ_GC_COLORS	(LJ_GC_WHITES | LJ_GC_BLACK)
  #define LJ_GC_WEAK	(LJ_GC_WEAKKEY | LJ_GC_WEAKVAL)
 diff --git a/src/lj_obj.h b/src/lj_obj.h
-index b50e1a1..0cf2dba 100644
+index a1cb30f..34bbaad 100644
 --- a/src/lj_obj.h
 +++ b/src/lj_obj.h
-@@ -633,6 +633,19 @@ typedef struct StrInternState {
+@@ -635,6 +635,19 @@ typedef struct StrInternState {
    LJ_ALIGN(8) uint64_t seed;	/* Random string seed. */
  } StrInternState;
  
@@ -374,7 +349,7 @@ index b50e1a1..0cf2dba 100644
  /* Global state, shared by all threads of a Lua universe. */
  typedef struct global_State {
    lua_Alloc allocf;	/* Memory allocator. */
-@@ -663,6 +676,7 @@ typedef struct global_State {
+@@ -665,6 +678,7 @@ typedef struct global_State {
    MRef ctype_state;	/* Pointer to C type state. */
    PRNGState prng;	/* Global PRNG state. */
    GCRef gcroot[GCROOT_MAX];  /* GC roots. */
