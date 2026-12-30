@@ -30,7 +30,9 @@
 #include "File.h"
 
 // C++
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // In Windows, we would like to use "LOVE" as the
@@ -286,8 +288,10 @@ public:
 	virtual bool areSymlinksEnabled() const = 0;
 
 	// Require path accessors
-	// Not const because it's R/W
-	virtual std::vector<std::string> &getRequirePath() = 0;
+	std::string getRequirePath();
+	void setRequirePath(const std::string &path);
+	void setRequireDirectoryCache(bool enabled);
+	std::string findRequireFile(const std::string &name);
 	virtual std::vector<std::string> &getCRequirePath() = 0;
 
 	/**
@@ -324,8 +328,14 @@ public:
 protected:
 
 	Filesystem(const char *name);
+	void clearRequireDirectories();
 
 private:
+
+	std::mutex requireMutex;
+	std::vector<std::string> requirePath = {"?.lua", "?/init.lua"};
+	std::unordered_map<std::string, bool> requireDirectories;
+	bool cacheRequireDirectories = false;
 
 	bool getRealPathType(const std::string &path, FileType &ftype) const;
 

@@ -136,7 +136,6 @@ Filesystem::Filesystem()
 	, commonPathMountInfo()
 	, saveDirectoryNeedsMounting(false)
 {
-	requirePath = {"?.lua", "?/init.lua"};
 	cRequirePath = {"??"};
 }
 
@@ -280,6 +279,7 @@ bool Filesystem::setSource(const char *source)
 		{
 			if (PHYSFS_mountIo(gameLoveIO, ".zip", nullptr, 0)) {
 				gameSource = new_search_path;
+				clearRequireDirectories();
 				return true;
 			}
 
@@ -295,6 +295,7 @@ bool Filesystem::setSource(const char *source)
 
 			// See love::android::initializeVirtualArchive()
 			gameSource = "ASET.AASSET";
+			clearRequireDirectories();
 			return true;
 		}
 	}
@@ -307,6 +308,7 @@ bool Filesystem::setSource(const char *source)
 		if (PHYSFS_mountIo(io, "LOVE.FD", nullptr, 0))
 		{
 			gameSource = source;
+			clearRequireDirectories();
 			return true;
 		}
 
@@ -340,11 +342,13 @@ bool Filesystem::setSource(const char *source)
 			delete io;
 			return false;
 		}
+		clearRequireDirectories();
 		return true;
 	}
 
 	// Save the game source.
 	gameSource = new_search_path;
+	clearRequireDirectories();
 
 	return true;
 }
@@ -441,16 +445,21 @@ bool Filesystem::mountFullPath(const char *archive, const char *mountpoint, Moun
 			return false;
 
 		if (PHYSFS_mountIo(io, canonarchive.c_str(), mountpoint, appendToPath))
+		{
+			clearRequireDirectories();
 			return true;
+		}
 
 		io->destroy(io);
 	}
 #endif
 
-	if (permissions == MOUNT_PERMISSIONS_READWRITE)
-		return PHYSFS_mountRW(canonarchive.c_str(), mountpoint, appendToPath) != 0;
-
-	return PHYSFS_mount(canonarchive.c_str(), mountpoint, appendToPath) != 0;
+	bool mounted = permissions == MOUNT_PERMISSIONS_READWRITE
+		? PHYSFS_mountRW(canonarchive.c_str(), mountpoint, appendToPath) != 0
+		: PHYSFS_mount(canonarchive.c_str(), mountpoint, appendToPath) != 0;
+	if (mounted)
+		clearRequireDirectories();
+	return mounted;
 }
 
 bool Filesystem::mountCommonPathInternal(CommonPath path, const char *mountpoint, MountPermissions permissions, bool appendToPath, bool createDir)
@@ -491,6 +500,7 @@ bool Filesystem::mount(Data *data, const char *archivename, const char *mountpoi
 	if (PHYSFS_mountMemory(data->getData(), data->getSize(), nullptr, archivename, mountpoint, appendToPath) != 0)
 	{
 		mountedData[archivename] = data;
+		clearRequireDirectories();
 		return true;
 	}
 
@@ -507,6 +517,7 @@ bool Filesystem::unmount(const char *archive)
 	if (datait != mountedData.end() && PHYSFS_unmount(archive) != 0)
 	{
 		mountedData.erase(datait);
+		clearRequireDirectories();
 		return true;
 	}
 
@@ -534,7 +545,10 @@ bool Filesystem::unmount(const char *archive)
 	if (PHYSFS_getMountPoint(canonpath.c_str()) == nullptr)
 		return false;
 
-	return PHYSFS_unmount(canonpath.c_str()) != 0;
+	if (!PHYSFS_unmount(canonpath.c_str()))
+		return false;
+	clearRequireDirectories();
+	return true;
 }
 
 bool Filesystem::unmountFullPath(const char *fullpath)
@@ -544,7 +558,10 @@ bool Filesystem::unmountFullPath(const char *fullpath)
 
 	std::string canonpath = canonicalizeRealPath(fullpath);
 
-	return PHYSFS_unmount(canonpath.c_str()) != 0;
+	if (!PHYSFS_unmount(canonpath.c_str()))
+		return false;
+	clearRequireDirectories();
+	return true;
 }
 
 bool Filesystem::unmount(CommonPath path)
@@ -864,6 +881,7 @@ bool Filesystem::createDirectory(const char *dir)
 
 	if (!PHYSFS_mkdir(dir))
 		return false;
+	clearRequireDirectories();
 
 #ifdef LOVE_ANDROID
 	// Saves live on shared storage (/sdcard/KingdomRushDove/), make sure the
@@ -887,6 +905,7 @@ bool Filesystem::remove(const char *file)
 
 	if (!PHYSFS_delete(file))
 		return false;
+	clearRequireDirectories();
 
 	return true;
 }
@@ -948,6 +967,7 @@ void Filesystem::setSymlinksEnabled(bool enable)
 		return;
 
 	PHYSFS_permitSymbolicLinks(enable ? 1 : 0);
+	clearRequireDirectories();
 }
 
 bool Filesystem::areSymlinksEnabled() const
@@ -956,11 +976,6 @@ bool Filesystem::areSymlinksEnabled() const
 		return false;
 
 	return PHYSFS_symbolicLinksPermitted() != 0;
-}
-
-std::vector<std::string> &Filesystem::getRequirePath()
-{
-	return requirePath;
 }
 
 std::vector<std::string> &Filesystem::getCRequirePath()

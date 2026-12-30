@@ -20,6 +20,8 @@
 
 // LOVE
 #include "Filesystem.h"
+#include "modules/love/love.h"
+#include <sstream>
 #include "NativeFile.h"
 #include "common/utf8.h"
 
@@ -56,6 +58,87 @@ Filesystem::Filesystem(const char *name)
 
 Filesystem::~Filesystem()
 {
+}
+
+std::string Filesystem::getRequirePath()
+{
+	std::lock_guard<std::mutex> lock(requireMutex);
+	std::string path;
+	for (size_t i = 0; i < requirePath.size(); i++)
+	{
+		if (i > 0)
+			path += ';';
+		path += requirePath[i];
+	}
+	return path;
+}
+
+void Filesystem::setRequirePath(const std::string &path)
+{
+	std::lock_guard<std::mutex> lock(requireMutex);
+	requirePath.clear();
+	requireDirectories.clear();
+	std::istringstream paths(path);
+	std::string pattern;
+	while (std::getline(paths, pattern, ';'))
+		requirePath.push_back(pattern);
+}
+
+void Filesystem::setRequireDirectoryCache(bool enabled)
+{
+	std::lock_guard<std::mutex> lock(requireMutex);
+	cacheRequireDirectories = enabled;
+	requireDirectories.clear();
+}
+
+void Filesystem::clearRequireDirectories()
+{
+	std::lock_guard<std::mutex> lock(requireMutex);
+	requireDirectories.clear();
+}
+
+std::string Filesystem::findRequireFile(const std::string &name)
+{
+	std::lock_guard<std::mutex> lock(requireMutex);
+	const size_t slash = name.find('/');
+	std::string candidate;
+	Info info = {};
+	for (const auto &pattern : requirePath)
+	{
+		size_t pos = pattern.find('?');
+		// A bare name can match a file. For nested names, only skip missing prefixes.
+		if (cacheRequireDirectories && slash != std::string::npos && slash > 0
+			&& pos != std::string::npos && (pos == 0 || pattern[pos - 1] == '/'))
+		{
+			candidate.assign(pattern, 0, pos).append(name, 0, slash);
+			auto entry = requireDirectories.try_emplace(candidate, false);
+			if (entry.second)
+			{
+				love_startupMark("search.directory");
+				entry.first->second = getInfo(candidate.c_str(), info);
+			}
+			if (!entry.first->second)
+			{
+				love_startupMark("search.skipped");
+				continue;
+			}
+		}
+
+		candidate = pattern;
+		while (pos != std::string::npos)
+		{
+			candidate.replace(pos, 1, name);
+			pos = candidate.find('?', pos + name.size());
+		}
+
+		if (getInfo(candidate.c_str(), info) && info.type != FILETYPE_DIRECTORY)
+		{
+			love_startupMark("search.hit");
+			return candidate;
+		}
+		love_startupMark("search.miss");
+	}
+	return {};
 }
 
 void Filesystem::setAndroidSaveExternal(bool useExternal)

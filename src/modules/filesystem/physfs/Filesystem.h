@@ -96,7 +96,6 @@ public:
 	void setSymlinksEnabled(bool enable) override;
 	bool areSymlinksEnabled() const override;
 
-	std::vector<std::string> &getRequirePath() override;
 	std::vector<std::string> &getCRequirePath() override;
 
 	void allowMountingForPath(const std::string &path) override;
@@ -127,7 +126,6 @@ private:
 	bool fusedSet;
 
 	// Search path for require
-	std::vector<std::string> requirePath;
 	std::vector<std::string> cRequirePath;
 
 	std::vector<std::string> allowedMountPaths;

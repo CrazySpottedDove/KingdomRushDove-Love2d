@@ -5,6 +5,7 @@
 *.h diff=cpp
 
 /CMakeLists.txt whitespace=cr-at-eol
+/testing/tests/filesystem.lua whitespace=cr-at-eol
 /platform/android/gradlew text eol=lf
 /platform/android/gradlew.bat text eol=crlf
 /dependencies/luajit-runtime.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

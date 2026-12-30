@@ -818,19 +818,7 @@ int w_areSymlinksEnabled(lua_State *L)
 
 int w_getRequirePath(lua_State *L)
 {
-	std::stringstream path;
-	bool seperator = false;
-	for (auto &element : instance()->getRequirePath())
-	{
-		if (seperator)
-			path << ";";
-		else
-			seperator = true;
-
-		path << element;
-	}
-
-	luax_pushstring(L, path.str());
+	luax_pushstring(L, instance()->getRequirePath());
 	return 1;
 }
 
@@ -854,16 +842,13 @@ int w_getCRequirePath(lua_State *L)
 
 int w_setRequirePath(lua_State *L)
 {
-	std::string element = luax_checkstring(L, 1);
-	auto &requirePath = instance()->getRequirePath();
+	instance()->setRequirePath(luax_checkstring(L, 1));
+	return 0;
+}
 
-	requirePath.clear();
-	std::stringstream path;
-	path << element;
-
-	while(std::getline(path, element, ';'))
-		requirePath.push_back(element);
-
+static int w_setRequireDirectoryCache(lua_State *L)
+{
+	instance()->setRequireDirectoryCache(luax_checkboolean(L, 1));
 	return 0;
 }
 
@@ -905,25 +890,19 @@ int loader(lua_State *L)
 
 	for (char &c : modulename)
 	{
-		if (c == '.')
+		if (c == '.' || c == '\\')
 			c = '/';
 	}
 
-	auto *inst = instance();
-	for (std::string element : inst->getRequirePath())
+	std::string file = instance()->findRequireFile(modulename);
+	if (!file.empty())
 	{
-		replaceAll(element, "?", modulename);
+		if (hasSlash)
+			luax_markdeprecated(L, 2, "character in require string (forward slashes), use dots instead.", API_CUSTOM);
 
-		Filesystem::Info info = {};
-		if (inst->getInfo(element.c_str(), info) && info.type != Filesystem::FILETYPE_DIRECTORY)
-		{
-			if (hasSlash)
-				luax_markdeprecated(L, 2, "character in require string (forward slashes), use dots instead.", API_CUSTOM);
-
-			lua_pop(L, 1);
-			lua_pushstring(L, element.c_str());
-			return w_load(L);
-		}
+		lua_pop(L, 1);
+		luax_pushstring(L, file);
+		return w_load(L);
 	}
 
 	std::string errstr = "\n\tno '%s' in LOVE game directories.";
@@ -1096,6 +1075,7 @@ static const luaL_Reg functions[] =
 	{ "newFileData", w_newFileData },
 	{ "getRequirePath", w_getRequirePath },
 	{ "setRequirePath", w_setRequirePath },
+	{ "setRequireDirectoryCache", w_setRequireDirectoryCache },
 	{ "getCRequirePath", w_getCRequirePath },
 	{ "setCRequirePath", w_setCRequirePath },
 

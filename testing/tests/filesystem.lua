@@ -521,6 +521,35 @@ love.test.filesystem.setIdentity = function(test)
 end
 
 
+-- love.filesystem.setRequireDirectoryCache
+love.test.filesystem.setRequireDirectoryCache = function(test)
+  local fs = love.filesystem
+  local original = fs.getRequirePath()
+  fs.createDirectory('lower/krdgroup')
+  fs.write('lower/krdgroup/member.lua', 'return 1')
+  fs.write('lower/krdgroup.lua', 'return 2')
+  fs.setRequirePath('upper/?.lua;lower/?.lua')
+  fs.setRequireDirectoryCache(true)
+  test:assertEquals(1, require('krdgroup.member'))
+  test:assertEquals(2, require('krdgroup'))
+  fs.createDirectory('upper/krdgroup')
+  fs.write('upper/krdgroup/member.lua', 'return 3')
+  package.loaded['krdgroup.member'] = nil
+  test:assertEquals(3, require('krdgroup.member'), 'new directory takes priority')
+  fs.setRequireDirectoryCache(false)
+  fs.setRequirePath(original)
+  package.loaded['krdgroup.member'] = nil
+  package.loaded.krdgroup = nil
+  for _, root in ipairs({'upper', 'lower'}) do
+    fs.remove(root .. '/krdgroup/member.lua')
+    fs.remove(root .. '/krdgroup')
+  end
+  fs.remove('lower/krdgroup.lua')
+  fs.remove('upper')
+  fs.remove('lower')
+end
+
+
 -- love.filesystem.setRequirePath
 love.test.filesystem.setRequirePath = function(test)
   -- check setting path val is returned
