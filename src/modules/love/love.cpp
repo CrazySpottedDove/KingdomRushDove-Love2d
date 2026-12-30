@@ -515,6 +515,68 @@ static int w_deprecation__gc(lua_State *)
 	return 0;
 }
 
+// Like coroutine.resume, but distinguish a yield from a normal return.
+static int w_resumeWithStatus(lua_State *L)
+{
+	const int suspended = lua_upvalueindex(1);
+	const int dead = lua_upvalueindex(2);
+	const int failed = lua_upvalueindex(3);
+
+	luaL_checktype(L, 1, LUA_TTHREAD);
+	lua_State *co = lua_tothread(L, 1);
+	int status = lua_status(co);
+	if (status != LUA_YIELD)
+	{
+		lua_Debug ar;
+		if (co == L || (status == 0 && lua_getstack(co, 0, &ar)))
+		{
+			lua_pushvalue(L, failed);
+			lua_pushliteral(L, "cannot resume running coroutine");
+			return 2;
+		}
+		if (status != 0 || lua_gettop(co) == 0)
+		{
+			lua_pushvalue(L, failed);
+			lua_pushliteral(L, "cannot resume dead coroutine");
+			return 2;
+		}
+	}
+
+	int nargs = lua_gettop(L) - 1;
+	if (!lua_checkstack(co, nargs))
+	{
+		lua_pushvalue(L, failed);
+		lua_pushliteral(L, "too many arguments to resume");
+		return 2;
+	}
+	lua_xmove(L, co, nargs);
+
+	int nresults = 0;
+	status = love::luax_resume(co, nargs, &nresults);
+	if (status != 0 && status != LUA_YIELD)
+	{
+		lua_pushvalue(L, failed);
+		lua_xmove(co, L, 1);
+		return 2;
+	}
+
+#if LUA_VERSION_NUM < 504
+	nresults = lua_gettop(co);
+#endif
+	if (nresults > 0 && !lua_checkstack(L, nresults + 1))
+	{
+		lua_pop(co, nresults);
+		lua_pushvalue(L, failed);
+		lua_pushliteral(L, "too many results to resume");
+		return 2;
+	}
+
+	lua_pushvalue(L, status == LUA_YIELD ? suspended : dead);
+	if (nresults > 0)
+		lua_xmove(co, L, nresults);
+	return nresults + 1;
+}
+
 static void luax_addcompatibilityalias(lua_State *L, const char *module, const char *name, const char *alias)
 {
 	lua_getglobal(L, module);
@@ -539,6 +601,17 @@ int luaopen_love(lua_State *L)
 		love::luax_preload(L, modules[i].func, modules[i].name);
 
 	love::luax_insistpinnedthread(L);
+
+	lua_getglobal(L, "coroutine");
+	if (lua_istable(L, -1))
+	{
+		lua_pushliteral(L, "suspended");
+		lua_pushliteral(L, "dead");
+		lua_pushliteral(L, "error");
+		lua_pushcclosure(L, w_resumeWithStatus, 3);
+		lua_setfield(L, -2, "resumeWithStatus");
+	}
+	lua_pop(L, 1);
 
 	love::luax_insistglobal(L, "love");
 

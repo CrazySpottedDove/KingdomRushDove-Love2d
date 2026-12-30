@@ -1,3 +1,61 @@
+local function checkResumeWithStatus()
+	local resume = coroutine.resumeWithStatus
+	local function expect(count, ...)
+		assert(select("#", ...) == count)
+		return ...
+	end
+
+	local co = coroutine.create(function(a, b, c)
+		assert(a == 1 and b == nil and c == 3)
+		local x, y = coroutine.yield("waiting", nil)
+		assert(x == 4 and y == 5)
+		coroutine.yield()
+		return false, nil, 7
+	end)
+	local state, value = expect(3, resume(co, 1, nil, 3))
+	assert(state == "suspended" and value == "waiting")
+	collectgarbage("collect")
+	assert(expect(1, resume(co, 4, 5)) == "suspended")
+	local done, a, b, c = expect(4, resume(co))
+	assert(done == "dead" and a == false and b == nil and c == 7)
+	assert(resume(co, function() error("never run") end) == "error")
+	assert(not pcall(resume, {}))
+
+	local msg = {}
+	co = coroutine.create(function() error(msg) end)
+	local failed, err = resume(co)
+	assert(failed == "error" and err == msg and coroutine.status(co) == "dead")
+	assert(debug.traceback(co):find("main.lua", 1, true))
+	assert(resume(co) == "error")
+
+	co = coroutine.create(function()
+		coroutine.yield()
+		error(nil, 0)
+	end)
+	assert(coroutine.resume(co))
+	failed, err = expect(2, resume(co))
+	assert(failed == "error" and err == nil)
+
+	local parent = coroutine.create(function()
+		local self = coroutine.running()
+		assert(resume(self) == "error")
+		local child = coroutine.create(function()
+			assert(resume(self) == "error")
+		end)
+		assert(expect(1, resume(child)) == "dead")
+	end)
+	assert(expect(1, resume(parent)) == "dead")
+
+	local many = {}
+	for i = 1, 128 do many[i] = i end
+	co = coroutine.create(function(...)
+		return coroutine.yield(...)
+	end)
+	assert(expect(129, resume(co, unpack(many))) == "suspended")
+	assert(expect(129, coroutine.resume(co, unpack(many))) == true)
+	assert(coroutine.status(co) == "dead")
+end
+
 local function checkFontFallbacks()
 	local g = love.graphics
 	local canvas = g.newCanvas(128, 48, { dpiscale = 1 })
@@ -62,6 +120,7 @@ function love.load()
 	assert(jit and require("ffi"))
 	assert(type(love.system.setTargetFrameRate) == "function")
 	print(jit.version, love.graphics.getRendererInfo())
+	checkResumeWithStatus()
 	checkFontFallbacks()
 	checkTextShaping()
 	love.event.quit(0)
