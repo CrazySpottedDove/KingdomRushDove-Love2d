@@ -19,11 +19,9 @@
 
 玩家版对桌面引擎启用链接时优化和无用代码剔除，Linux 仅在安装阶段剥离符号。Android 保留 LTO、R8 和资源压缩，同时在链接时合并可安全合并的相同函数。沿用原有模块集合、LuaJIT 和 FFI，不要求玩家 CPU 支持构建机器的特有指令集。
 
-LuaJIT 在引擎进程里执行脚本。Windows 的 `lua51.dll` 和 Android 的 `libluajit.so` 由锁定的 `dependencies/megasource/libs/LuaJIT` 构建。Linux 默认动态链接系统 LuaJIT，单独修改 megasource 不会影响它。
-
 ## 从根目录构建
 
-需要 Git、Python 3.9+ 和 CMake。首次克隆可加 `--recurse-submodules`，也可运行 `python build.py setup` 初始化锁定的 megasource 依赖。Linux 直接使用系统库。
+需要 Git、Python 3.9+ 和 CMake。首次克隆可加 `--recurse-submodules`，也可运行 `python build.py setup` 初始化锁定的 megasource 和 LuaJIT 子模块。
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
@@ -34,11 +32,19 @@ LuaJIT 在引擎进程里执行脚本。Windows 的 `lua51.dll` 和 Android 的 
 
 也可以用 `make linux`、`make windows`、`make android` 或 `make android-package GAME=/path/to/game.love`。用 `-j 4` 或 `JOBS=4` 限制构建并发。桌面端构建在对应系统上执行。三端的持续集成配置见 [Dove 工作流](.github/workflows/dove.yml)。
 
-- Linux 需要 Ninja、pkg-config、SDL3、LuaJIT、FreeType、HarfBuzz、OpenAL、ModPlug、Theora、Vorbis、Ogg、zlib 和开发头文件。运行 `dist/linux/bin/love testing/dove` 验证启动，或把最后一个参数换成游戏目录。安装目录依赖系统动态库。
+- Linux 需要 GCC、GNU Make、Ninja、pkg-config、SDL3、FreeType、HarfBuzz、OpenAL、ModPlug、Theora、Vorbis、Ogg、zlib 和开发头文件。运行 `dist/linux/bin/love testing/dove` 验证启动，或把最后一个参数换成游戏目录。安装目录依赖系统动态库。
 - Windows 使用 Visual Studio 2022 的 C++ 桌面工具和 Windows SDK。在 x64 开发者命令行中使用 Ninja，普通终端使用 VS 生成器。WSL 中用 `make windows` 自动同步到 Windows 临时目录，复用编译缓存并将产物复制回来。如果 VS 未注册，用 `git config --local dove.vsDevCmd 'D:\路径\Common7\Tools\VsDevCmd.bat'` 指定入口。
-- Android 使用 JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
+- Android 在 Linux 上使用宿主 C 编译器、GNU Make、JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
 - Android 的 `librender_sort_android.so` 由 [render_sort.c](platform/android/app/src/main/cpp/render_sort.c) 随引擎构建。同步游戏仓库的 `all/render_sort.c` 时需要保持 `ffi_sort` 的签名和结构体布局一致。CI 检查 APK 内原生库的 ZIP 对齐和 ELF 加载段对齐。
 - 嵌入的 ZIP 必须在根目录包含 `main.lua`。构建只把它复制到生成目录。附加 `--release` 或 `RELEASE=1` 生成未签名 APK，版本由 `platform/android/gradle.properties` 控制。发布签名和游戏仓库原有的打包流程独立管理。
+
+## LuaJIT
+
+三端都从 [dependencies/LuaJIT](dependencies/LuaJIT) 构建。Windows 生成 lua51.dll，Linux 随包提供 libluajit-5.1.so.2，Android 用 NDK 交叉编译 libluajit.so。更新时在子模块检出上游提交，检查开发补丁能否应用，再在本仓库提交子模块指针。构建过程只在各平台的构建目录里生成文件。
+
+开发版应用 [luajit-dev.patch](dependencies/luajit-dev.patch)。调用 `jit.dovestats(true)` 开启统计，`jit.dovestats()` 读数，`jit.dovestats(false)` 停止计数。计数器在同一虚拟机的协程之间共享，开关不会清零。玩家版不包含这个补丁。
+
+按返回顺序，前三项是 GC、GC 原子阶段、JIT 录制及编译的累计时钟计数。原子阶段已包含在 GC 中，JIT 耗时扣除了内部 GC。随后是分配增长字节数、增量 GC 步数、原子阶段次数、成功编译数、中止数、全局 trace 清空次数、完整 GC 次数和时钟频率。两次读数之差除以频率得到秒数。分配量包含扩容，不扣除释放。计时包含线程被挂起的时间。
 
 ## 多纹理 SpriteBatch
 

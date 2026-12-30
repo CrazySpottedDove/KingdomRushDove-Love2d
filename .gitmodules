@@ -1,3 +1,6 @@
 [submodule "dependencies/megasource"]
 	path = dependencies/megasource
 	url = https://github.com/love2d/megasource.git
+[submodule "dependencies/LuaJIT"]
+	path = dependencies/LuaJIT
+	url = https://github.com/LuaJIT/LuaJIT.git

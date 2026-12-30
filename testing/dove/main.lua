@@ -125,12 +125,29 @@ local function checkTextShaping()
 	assert(render(label, 250, "left") == original)
 end
 
+local function checkVM()
+	local stats = jit.dovestats
+	local player = os.getenv("PLAYER_FLAG")
+	if player then assert((stats == nil) == (player == "--release")) end
+	if not stats then return end
+	local gc, atomic, _, bytes, _, cycles, _, _, _, full = stats(true)
+	local objects = {}
+	for i = 1, 1024 do objects[i] = { i } end
+	collectgarbage("collect")
+	local g, a, _, b, _, c, _, _, _, f, frequency = stats(false)
+	assert(g > gc and a >= atomic and g - gc >= a - atomic)
+	assert(b > bytes and c > cycles and f > full and frequency > 0)
+	collectgarbage("collect")
+	assert(stats() == g)
+end
+
 function love.load()
 	assert(love.getVersion() == 12)
 	assert(jit and require("ffi"))
 	assert(type(love.system.setTargetFrameRate) == "function")
 	print(jit.version, love.graphics.getRendererInfo())
 	if jit.os == "Windows" then checkWindowsPaths() end
+	checkVM()
 	checkResumeWithStatus()
 	checkFontFallbacks()
 	checkTextShaping()

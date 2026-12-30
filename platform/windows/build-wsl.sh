@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ! -f dependencies/megasource/CMakeLists.txt ]]; then
-    git submodule update --init -- dependencies/megasource
+if [[ ! -f dependencies/megasource/CMakeLists.txt || ! -f dependencies/LuaJIT/src/lj_obj.h ]]; then
+    python3 build.py setup
 fi
 
 # MSVC and the LuaJIT batch build need a drive-letter working directory.
@@ -15,8 +15,9 @@ fi
 
 devcmd=$(git config --local --get dove.vsDevCmd || true)
 echo "Windows build directory: $cache"
-tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource |
+tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource dependencies/LuaJIT dependencies/luajit-dev.patch |
     (cd "$cache" && tar.exe -xf -)
+git -C dependencies/LuaJIT log -1 --format=%ct > "$cache/dependencies/LuaJIT/.relver"
 
 (
     cd "$cache"

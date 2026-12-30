@@ -20,7 +20,7 @@ def run(*args, cwd=ROOT):
 
 
 def setup():
-    run("git", "submodule", "update", "--init", "--", "dependencies/megasource")
+    run("git", "submodule", "update", "--init", "--", "dependencies/megasource", "dependencies/LuaJIT")
 
 
 def output(target, release):
@@ -40,7 +40,7 @@ def package_player(target, build, stage):
         files.append(stage / "love.exe")
     else:
         library, = (p for p in installed if p.parent == stage / "lib" and p.match("liblove-*.so"))
-        files = [stage / "bin/love", library]
+        files = [stage / "bin/love", library, stage / "lib/libluajit-5.1.so.2"]
 
     dest = output(target, True)
     with tempfile.TemporaryDirectory(dir=build) as tmp:
@@ -137,7 +137,8 @@ def main():
     if args.target == "setup":
         setup()
         return
-    if args.target != "linux" and not (MEGA / "CMakeLists.txt").is_file():
+    if not (ROOT / "dependencies/LuaJIT/src/lj_obj.h").is_file() or (
+            args.target != "linux" and not (MEGA / "CMakeLists.txt").is_file()):
         setup()
     if args.target == "android":
         android(args.game, args.release, args.jobs)

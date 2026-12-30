@@ -134,6 +134,10 @@ add_library(lovedep::Ogg INTERFACE IMPORTED)
 add_library(lovedep::Zlib INTERFACE IMPORTED)
 add_library(lovedep::Lua INTERFACE IMPORTED)
 
+if(LOVE_JIT AND (MSVC OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+	include(DoveLuaJIT)
+endif()
+
 if(MEGA)
 	# LOVE_MSVC_DLLS contains runtime DLLs that should be bundled with the love
 	# binary (in e.g. the installer). Example: msvcp140.dll.
@@ -172,7 +176,7 @@ if(MEGA)
 		target_include_directories(lovedep::Lua INTERFACE ${MEGA_LUAJIT_INCLUDE})
 		target_link_libraries(lovedep::Lua INTERFACE ${MEGA_LUAJIT_LIB})
 		set(LOVE_EXTRA_DLLS ${LOVE_EXTRA_DLLS} ${MEGA_LUAJIT_DLL})
-		set(LOVE_EXTRA_DEPENDECIES luajit)
+		set(LOVE_EXTRA_DEPENDECIES dove_luajit)
 		set(LOVE_MOVE_DLLS
 			${LOVE_MOVE_DLLS}
 			${MEGA_LUAJIT_DLL}
@@ -234,7 +238,9 @@ Please see https://github.com/love2d/megasource
 	target_link_libraries(lovedep::Zlib INTERFACE ${ZLIB_LIBRARY})
 
 	if(LOVE_JIT)
-		find_package(LuaJIT REQUIRED)
+		if(NOT TARGET dove_luajit)
+			find_package(LuaJIT REQUIRED)
+		endif()
 		target_include_directories(lovedep::Lua INTERFACE ${LUAJIT_INCLUDE_DIR})
 		target_link_libraries(lovedep::Lua INTERFACE ${LUAJIT_LIBRARY})
 	else()

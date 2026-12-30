@@ -37,7 +37,7 @@ jobs:
       - if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libluajit-5.1-dev libfreetype-dev libharfbuzz-dev \
+          sudo apt-get install -y ninja-build libfreetype-dev libharfbuzz-dev \
             libopenal-dev libmodplug-dev libtheora-dev libvorbis-dev libogg-dev zlib1g-dev \
             libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libasound2-dev libcurl4-openssl-dev
