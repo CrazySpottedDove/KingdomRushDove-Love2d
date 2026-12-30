@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 #include "HTTPSClient.h"
 
@@ -35,3 +36,20 @@ HTTPSClient::Request::Request(const std::string &url)
 {
 }
 
+uint64_t HTTPSClient::Reply::contentLength() const
+{
+	auto length = headers.find("Content-Length");
+	return length == headers.end() ? 0 : std::strtoull(length->second.c_str(), nullptr, 10);
+}
+
+uint64_t HTTPSClient::Reply::progressTotal() const
+{
+	auto range = headers.find("Content-Range");
+	if (range != headers.end())
+	{
+		auto slash = range->second.find('/');
+		if (slash != std::string::npos && slash + 1 < range->second.size() && range->second[slash + 1] != '*')
+			return std::strtoull(range->second.c_str() + slash + 1, nullptr, 10);
+	}
+	return contentLength();
+}

@@ -50,6 +50,11 @@ This distribution contains code from the following projects (full license text b
 	License: MIT/Expat
 	LuaJIT is Copyright (c) 2005-2025 Mike Pall
 
+ - lua-https (Dove modifications)
+	Website: https://github.com/love2d/lua-https
+	License: zlib
+	Copyright (c) 2019-2023 LOVE Development Team
+
  - Lua's UTF-8 module
 	Website: https://www.lua.org/
 	License: MIT/Expat

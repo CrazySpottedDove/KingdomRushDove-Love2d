@@ -60,6 +60,13 @@ extern "C" JNIEXPORT void JNICALL Java_org_love2d_luahttps_LuaHTTPS_nativeProgre
 		(*progress)((uint64_t) received, (uint64_t) total);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL Java_org_love2d_luahttps_LuaHTTPS_nativeCancelled(
+	JNIEnv *, jclass, jlong callback)
+{
+	const auto *cancelled = reinterpret_cast<const std::function<bool()> *>(callback);
+	return (*cancelled)() ? JNI_TRUE : JNI_FALSE;
+}
+
 AndroidClient::AndroidClient()
 : HTTPSClient()
 {
@@ -92,6 +99,8 @@ bool AndroidClient::valid() const
 				return false;
 			}
 
+			if (!httpsClass)
+				return false;
 			env->DeleteLocalRef(httpsClass);
 			return true;
 		}
@@ -136,12 +145,8 @@ HTTPSClient::Reply AndroidClient::request(const HTTPSClient::Request &req)
 	{
 		jmethodID setPostData = env->GetMethodID(httpsClass, "setPostData", "([B)V");
 		jbyteArray byteArray = env->NewByteArray((jsize) req.postdata.length());
-		jbyte *byteArrayData = env->GetByteArrayElements(byteArray, nullptr);
-
-		// The usage of memcpy is intentional.
-		// NOLINTNEXTLINE
-		memcpy(byteArrayData, req.postdata.data(), req.postdata.length());
-		env->ReleaseByteArrayElements(byteArray, byteArrayData, 0);
+		env->SetByteArrayRegion(byteArray, 0, (jsize) req.postdata.length(),
+			reinterpret_cast<const jbyte *>(req.postdata.data()));
 
 		env->CallVoidMethod(httpsObject, setPostData, byteArray);
 		env->DeleteLocalRef(byteArray);
@@ -163,15 +168,27 @@ HTTPSClient::Reply AndroidClient::request(const HTTPSClient::Request &req)
 		}
 	}
 
-	jmethodID setProgressCallback = env->GetMethodID(httpsClass, "setProgressCallback", "(J)V");
-	env->CallVoidMethod(httpsObject, setProgressCallback, (jlong) (uintptr_t) &req.progress);
+	if (req.progress)
+	{
+		jmethodID setProgressCallback = env->GetMethodID(httpsClass, "setProgressCallback", "(J)V");
+		env->CallVoidMethod(httpsObject, setProgressCallback, (jlong) (uintptr_t) &req.progress);
+	}
+	if (req.cancelled || req.timeoutMs)
+	{
+		jmethodID setLimits = env->GetMethodID(httpsClass, "setLimits", "(IJ)V");
+		if (setLimits)
+			env->CallVoidMethod(httpsObject, setLimits, (jint) req.timeoutMs,
+				req.cancelled ? (jlong) (uintptr_t) &req.cancelled : (jlong) 0);
+		else
+			env->ExceptionClear();
+	}
 
 	// Do request
 	HTTPSClient::Reply response;
 	jboolean status = env->CallBooleanMethod(httpsObject, request);
 
 	// Get response
-	response.responseCode = env->CallIntMethod(httpsObject, getResponseCode);
+	response.responseCode = status ? env->CallIntMethod(httpsObject, getResponseCode) : 0;
 
 	if (status)
 	{
@@ -198,15 +215,16 @@ HTTPSClient::Reply AndroidClient::request(const HTTPSClient::Request &req)
 		if (responseData)
 		{
 			int responseLen = env->GetArrayLength(responseData);
-			jbyte *responseByte = env->GetByteArrayElements(responseData, nullptr);
-
-			response.body = std::string((char *) responseByte, responseLen);
+			response.body.resize(responseLen);
+			if (responseLen)
+				env->GetByteArrayRegion(responseData, 0, responseLen, reinterpret_cast<jbyte *>(&response.body[0]));
 
 			env->DeleteLocalRef(responseData);
 		}
 	}
 
 	env->DeleteLocalRef(httpsObject);
+	env->DeleteLocalRef(httpsClass);
 
 	return response;
 }
@@ -221,7 +239,10 @@ jclass AndroidClient::getHTTPSClass() const
 	jobject activity = SDL_AndroidGetActivity();
 
 	if (activity == nullptr)
+	{
+		env->DeleteLocalRef(classLoaderClass);
 		return nullptr;
+	}
 
 	jclass gameActivity = env->GetObjectClass(activity);
 	jmethodID getLoader = env->GetMethodID(gameActivity, "getClassLoader", "()Ljava/lang/ClassLoader;");
@@ -230,6 +251,7 @@ jclass AndroidClient::getHTTPSClass() const
 	jstring httpsClassName = env->NewStringUTF("org.love2d.luahttps.LuaHTTPS");
 	jclass httpsClass = (jclass) env->CallObjectMethod(classLoader, loadClass, httpsClassName);
 
+	env->DeleteLocalRef(classLoader);
 	env->DeleteLocalRef(gameActivity);
 	env->DeleteLocalRef(httpsClassName);
 	env->DeleteLocalRef(activity);

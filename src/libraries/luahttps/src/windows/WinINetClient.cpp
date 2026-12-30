@@ -3,11 +3,12 @@
 #ifdef HTTPS_BACKEND_WININET
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <stdexcept>
-#include <sstream>
 #include <vector>
 
-#include <Windows.h>
+#include <windows.h>
 #include <wininet.h>
 
 #include "../common/HTTPRequest.h"
@@ -24,7 +25,7 @@ public:
 
 	HINTERNET getInstance()
 	{
-		if (!init)
+		if (!hInternet)
 		{
 			hInternet = InternetOpenA("", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
 			if (hInternet)
@@ -40,11 +41,15 @@ public:
 	}
 
 private:
-	bool init;
 	HINTERNET hInternet;
 };
 
 static thread_local LazyHInternetLoader hInternetCache;
+
+static std::string wininetFailure(const char *call, DWORD error)
+{
+	return std::string(call) + " failed (WinINet error " + std::to_string(error) + ")";
+}
 
 bool WinINetClient::valid() const
 {
@@ -74,7 +79,10 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	if (parsedUrl.schema == "https")
 		inetFlags |= INTERNET_FLAG_SECURE;
 	else if (parsedUrl.schema != "http")
+	{
+		reply.body = "WinINet could not use the URL scheme";
 		return reply;
+	}
 
 	// Keep-Alive
 	auto connectHeader = req.headers.find("Connection");
@@ -85,7 +93,10 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	// Open internet
 	HINTERNET hInternet = hInternetCache.getInstance();
 	if (hInternet == nullptr)
+	{
+		reply.body = wininetFailure("InternetOpenA", GetLastError());
 		return reply;
+	}
 
 	// Connect
 	HINTERNET hConnect = InternetConnectA(
@@ -98,7 +109,10 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 		(DWORD_PTR) this
 	);
 	if (!hConnect)
+	{
+		reply.body = wininetFailure("InternetConnectA", GetLastError());
 		return reply;
+	}
 
 	std::string httpMethod = req.method;
 	std::transform(
@@ -121,8 +135,17 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	);
 	if (!hHTTP)
 	{
+		reply.body = wininetFailure("HttpOpenRequestA", GetLastError());
 		InternetCloseHandle(hConnect);
 		return reply;
+	}
+
+	if (req.timeoutMs)
+	{
+		DWORD timeout = (DWORD) req.timeoutMs;
+		InternetSetOptionA(hHTTP, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+		InternetSetOptionA(hHTTP, INTERNET_OPTION_SEND_TIMEOUT, &timeout, sizeof(timeout));
+		InternetSetOptionA(hHTTP, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
 	}
 
 	// Send additional headers
@@ -145,9 +168,54 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	}
 
 	// Send away!
-	BOOL result = HttpSendRequestA(hHTTP, nullptr, 0, (void *) postData, (DWORD) req.postdata.length());
+	BOOL result = FALSE;
+	const char *sendCall = "HttpSendRequestA";
+	if (postData)
+	{
+		INTERNET_BUFFERSA buffers = {};
+		buffers.dwStructSize = sizeof(buffers);
+		buffers.dwBufferTotal = (DWORD) req.postdata.length();
+		sendCall = "HttpSendRequestExA";
+		result = HttpSendRequestExA(hHTTP, &buffers, nullptr, HSR_INITIATE, 0);
+		if (result)
+		{
+			DWORD offset = 0;
+			while (offset < req.postdata.length())
+			{
+				if (req.cancelled && req.cancelled())
+				{
+					result = FALSE;
+					SetLastError(ERROR_CANCELLED);
+					break;
+				}
+				DWORD written = 0;
+				DWORD count = (DWORD) std::min<size_t>(65536, req.postdata.length() - offset);
+				sendCall = "InternetWriteFile";
+				result = InternetWriteFile(hHTTP, req.postdata.data() + offset, count, &written);
+				if (!result)
+					break;
+				if (written == 0)
+				{
+					result = FALSE;
+					SetLastError(ERROR_WRITE_FAULT);
+					break;
+				}
+				offset += written;
+				if (req.progress)
+					req.progress(offset, req.postdata.length());
+			}
+			if (result)
+			{
+				sendCall = "HttpEndRequestA";
+				result = HttpEndRequestA(hHTTP, nullptr, 0, 0);
+			}
+		}
+	}
+	else
+		result = HttpSendRequestA(hHTTP, nullptr, 0, nullptr, 0);
 	if (!result)
 	{
+		reply.body = wininetFailure(sendCall, GetLastError());
 		InternetCloseHandle(hHTTP);
 		InternetCloseHandle(hConnect);
 		return reply;
@@ -160,6 +228,7 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	DWORD statusCode = 0;
 	if (!HttpQueryInfoA(hHTTP, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &statusCode, &bufferLength, &headerCounter))
 	{
+		reply.body = wininetFailure("HttpQueryInfoA (status)", GetLastError());
 		InternetCloseHandle(hHTTP);
 		InternetCloseHandle(hConnect);
 		return reply;
@@ -169,8 +238,10 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	std::vector<char> responseHeaders;
 	bufferLength = 0;
 	HttpQueryInfoA(hHTTP, HTTP_QUERY_RAW_HEADERS, responseHeaders.data(), &bufferLength, &headerCounter);
-	if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+	const DWORD headerError = GetLastError();
+	if (headerError != ERROR_INSUFFICIENT_BUFFER)
 	{
+		reply.body = wininetFailure("HttpQueryInfoA (header size)", headerError);
 		InternetCloseHandle(hHTTP);
 		InternetCloseHandle(hConnect);
 		return reply;
@@ -179,6 +250,7 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 	responseHeaders.resize(bufferLength);
 	if (!HttpQueryInfoA(hHTTP, HTTP_QUERY_RAW_HEADERS, responseHeaders.data(), &bufferLength, &headerCounter))
 	{
+		reply.body = wininetFailure("HttpQueryInfoA (headers)", GetLastError());
 		InternetCloseHandle(hHTTP);
 		InternetCloseHandle(hConnect);
 		return reply;
@@ -190,34 +262,59 @@ HTTPSClient::Reply WinINetClient::request(const HTTPSClient::Request &req)
 		if (value)
 		{
 			ptrdiff_t keyLen = (ptrdiff_t) (value - headerData);
-			reply.headers[std::string(headerData, keyLen)] = value + 2; // +2, colon and 1 space character.
+			++value;
+			while (*value == ' ' || *value == '\t')
+				++value;
+			reply.headers[std::string(headerData, keyLen)] = value;
 		}
 	}
-	responseHeaders.resize(1);
+	const uint64_t length = reply.contentLength();
+	const uint64_t total = reply.progressTotal();
+	const bool hasBody = httpMethod != "HEAD" && statusCode != 204 && statusCode != 304;
+	if (hasBody)
+		reply.body.reserve(std::min<uint64_t>(length, 16 * 1024 * 1024));
 
-	// Read response
-	std::stringstream responseData;
-	for (;;)
+	DWORD readError = ERROR_SUCCESS;
+	char buffer[65536];
+	while (hasBody)
 	{
-		constexpr DWORD BUFFER_SIZE = 4096;
-		char buffer[BUFFER_SIZE];
-		DWORD readed = 0;
-
-		BOOL ret = InternetQueryDataAvailable(hHTTP, &readed, 0, 0);
-		if (!ret || readed == 0)
+		if (req.cancelled && req.cancelled())
+		{
+			readError = ERROR_CANCELLED;
 			break;
-
-		if (!InternetReadFile(hHTTP, buffer, BUFFER_SIZE, &readed))
+		}
+		DWORD count = 0;
+		if (!InternetReadFile(hHTTP, buffer, sizeof(buffer), &count))
+		{
+			readError = GetLastError();
 			break;
-
-		responseData.write(buffer, readed);
+		}
+		if (count == 0)
+		{
+			if (length && reply.body.size() != length && !reply.headers.count("Transfer-Encoding"))
+			{
+				readError = ERROR_HANDLE_EOF;
+			}
+			break;
+		}
+		reply.body.append(buffer, count);
+		if (req.progress && req.postdata.empty())
+			req.progress(reply.body.size(), total);
 	}
-
-	reply.body = responseData.str();
-	reply.responseCode = statusCode;
 
 	InternetCloseHandle(hHTTP);
 	InternetCloseHandle(hConnect);
+
+	if (readError != ERROR_SUCCESS)
+	{
+		reply.headers.clear();
+		reply.body = "InternetReadFile failed (WinINet error " + std::to_string(readError)
+			+ ", HTTP " + std::to_string(statusCode) + ", " + std::to_string(reply.body.size()) + " bytes read)";
+	}
+	else
+	{
+		reply.responseCode = statusCode;
+	}
 	return reply;
 }
 

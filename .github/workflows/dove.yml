@@ -81,6 +81,7 @@ jobs:
             tar -xf dist/release/linux.tar.gz -C "$runtime"
             test -f "$runtime/license.txt"
           fi
+          python testing/dove/https/run.py "$runtime/bin/love"
           timeout 30 "$runtime/bin/love" testing/dove --renderers opengl
           timeout 30 "$runtime/bin/love" testing/dove/multisprite --renderers opengl
       - if: matrix.target == 'windows'
@@ -97,3 +98,4 @@ jobs:
           foreach ($file in $files) {
             if (!(Test-Path "$runtime/$file")) { throw "Missing $file" }
           }
+          python testing/dove/https/run.py "$runtime/love.exe"

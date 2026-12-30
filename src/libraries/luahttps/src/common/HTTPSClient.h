@@ -23,6 +23,8 @@ public:
 		std::string postdata;
 		std::string method;
 		std::function<void(uint64_t, uint64_t)> progress;
+		std::function<bool()> cancelled;
+		long timeoutMs = 0;
 	};
 
 	struct Reply
@@ -30,6 +32,9 @@ public:
 		header_map headers;
 		std::string body;
 		int responseCode;
+
+		uint64_t contentLength() const;
+		uint64_t progressTotal() const;
 	};
 
 	virtual ~HTTPSClient() {}

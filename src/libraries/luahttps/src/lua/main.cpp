@@ -1,5 +1,6 @@
 #include <algorithm>
-#include <set>
+#include <chrono>
+#include <climits>
 
 extern "C"
 {
@@ -90,14 +91,64 @@ static int w_request(lua_State *L)
 		lua_getfield(L, 2, "headers");
 		if (!lua_isnoneornil(L, -1))
 			w_readheaders(L, -1, req.headers);
+		else
+			lua_pop(L, 1);
+
+		lua_getfield(L, 2, "progress");
+		if (lua_isfunction(L, -1))
+		{
+			const int progress = lua_gettop(L);
+			req.progress = [L, progress](uint64_t received, uint64_t total) {
+				lua_pushvalue(L, progress);
+				lua_pushinteger(L, (lua_Integer) received);
+				lua_pushinteger(L, (lua_Integer) total);
+				if (lua_pcall(L, 2, 0, 0) != 0)
+					lua_pop(L, 1);
+			};
+		}
+		else
+			lua_pop(L, 1);
+
+		lua_getfield(L, 2, "timeout_ms");
+		lua_Number timeout = lua_tonumber(L, -1);
+		if (timeout > 0 && timeout <= INT_MAX)
+			req.timeoutMs = static_cast<long>(timeout);
 		lua_pop(L, 1);
+
+		lua_getfield(L, 2, "cancelled");
+		const int callback = lua_isfunction(L, -1) ? lua_gettop(L) : 0;
+		if (callback || req.timeoutMs)
+		{
+			using Clock = std::chrono::steady_clock;
+			Clock::time_point nextCheck;
+			auto deadline = req.timeoutMs ? Clock::now() + std::chrono::milliseconds(req.timeoutMs) : Clock::time_point::max();
+			req.cancelled = [L, callback, nextCheck, deadline]() mutable {
+				auto now = Clock::now();
+				if (now >= deadline)
+					return true;
+				if (!callback || now < nextCheck)
+					return false;
+				nextCheck = now + std::chrono::milliseconds(25);
+				lua_pushvalue(L, callback);
+				bool failed = lua_pcall(L, 0, 1, 0) != 0;
+				bool cancelled = failed || lua_toboolean(L, -1);
+				lua_pop(L, 1);
+				return cancelled;
+			};
+		}
 	}
 
 	HTTPSClient::Reply reply;
 
 	try
 	{
-		reply = request(req);
+		if (req.cancelled && req.cancelled())
+		{
+			reply.responseCode = 0;
+			reply.body = "Request cancelled";
+		}
+		else
+			reply = request(req);
 	}
 	catch (const std::exception& e)
 	{

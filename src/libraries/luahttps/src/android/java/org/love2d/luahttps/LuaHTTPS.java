@@ -29,6 +29,23 @@ class LuaHTTPS {
     private int responseCode;
     private HashMap<String, String> headers;
     private long progressCallback;
+    private long cancelCallback;
+    private int timeoutMs;
+
+    @Keep
+    private static native boolean nativeCancelled(long callback);
+
+    @Keep
+    public void setLimits(int timeoutMs, long cancelCallback) {
+        this.timeoutMs = timeoutMs;
+        this.cancelCallback = cancelCallback;
+    }
+
+    private void checkCancelled() throws IOException {
+        if (cancelCallback != 0 && nativeCancelled(cancelCallback)) {
+            throw new IOException("Request cancelled");
+        }
+    }
 
     @Keep
     private static native void nativeProgress(long callback, long received, long total);
@@ -45,6 +62,8 @@ class LuaHTTPS {
         response = null;
         responseCode = 0;
         progressCallback = 0;
+        cancelCallback = 0;
+        timeoutMs = 0;
         headers.clear();
     }
 
@@ -123,6 +142,8 @@ class LuaHTTPS {
         HttpURLConnection connection;
         try {
             connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(timeoutMs);
+            connection.setReadTimeout(timeoutMs);
         } catch (IOException e) {
             Log.e(TAG, "Error", e);
             return false;
@@ -142,21 +163,21 @@ class LuaHTTPS {
         }
 
         // Set post data
-        if (postData != null && canSendData()) {
+        boolean uploading = postData != null && canSendData();
+        if (uploading) {
             connection.setDoOutput(true);
 
-            try {
-                OutputStream out = connection.getOutputStream();
+            try (OutputStream out = connection.getOutputStream()) {
                 int offset = 0;
                 while (offset < postData.length) {
-                    int length = Math.min(4096, postData.length - offset);
+                    checkCancelled();
+                    int length = Math.min(65536, postData.length - offset);
                     out.write(postData, offset, length);
                     offset += length;
                     if (progressCallback != 0) {
                         nativeProgress(progressCallback, offset, postData.length);
                     }
                 }
-                out.close();
             } catch (Exception e) {
                 Log.e(TAG, "Error", e);
                 connection.disconnect();
@@ -177,9 +198,7 @@ class LuaHTTPS {
             }
 
             // Read response
-            int readed;
-            byte[] temp = new byte[4096];
-            ByteArrayOutputStream response = new ByteArrayOutputStream();
+            checkCancelled();
             long received = 0;
             long total = 0;
             try {
@@ -187,6 +206,7 @@ class LuaHTTPS {
             } catch (Exception ignored) {
                 total = 0;
             }
+            long length = total;
             String contentRange = connection.getHeaderField("Content-Range");
             if (contentRange != null) {
                 int slash = contentRange.lastIndexOf('/');
@@ -199,18 +219,36 @@ class LuaHTTPS {
                 }
             }
 
-            while ((readed = in.read(temp)) != -1) {
-                response.write(temp, 0, readed);
-                received += readed;
-                if (progressCallback != 0 && (postData == null || !canSendData())) {
-                    nativeProgress(progressCallback, received, total);
-                }
-            }
-
-            this.response = response.toByteArray();
-            response.close();
             if (in != null) {
-                in.close();
+                try (InputStream stream = in) {
+                    boolean fixed = length > 0 && !method.equals("HEAD") && responseCode != 304
+                            && responseCode != 204 && connection.getHeaderField("Transfer-Encoding") == null;
+                    byte[] bytes = fixed && length <= 16 * 1024 * 1024 ? new byte[(int) length] : null;
+                    ByteArrayOutputStream buffer = bytes == null ? new ByteArrayOutputStream() : null;
+                    byte[] temp = bytes == null ? new byte[65536] : bytes;
+                    while (true) {
+                        int offset = bytes == null ? 0 : (int) received;
+                        if (offset == temp.length) {
+                            break;
+                        }
+                        int count = stream.read(temp, offset, Math.min(65536, temp.length - offset));
+                        if (count < 0) {
+                            break;
+                        }
+                        checkCancelled();
+                        if (buffer != null) {
+                            buffer.write(temp, 0, count);
+                        }
+                        received += count;
+                        if (!uploading && progressCallback != 0) {
+                            nativeProgress(progressCallback, received, total);
+                        }
+                    }
+                    if (fixed && received != length) {
+                        throw new IOException("Incomplete response");
+                    }
+                    this.response = bytes == null ? buffer.toByteArray() : bytes;
+                }
             }
 
             // Read headers
