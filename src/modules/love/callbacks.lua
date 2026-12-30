@@ -218,6 +218,23 @@ local function error_printer(msg, layer)
 	print((debug.traceback("Error: " .. tostring(msg), 1+(layer or 1)):gsub("\n[^\n]+$", "")))
 end
 
+local function sanitizeUTF8(text)
+	-- Lua 5.3 accepts encoded surrogates, but the font decoder rejects them.
+	local replacement = "\239\191\189"
+	text = text:gsub("\237[\160-\191][\128-\191]", replacement)
+	local start, parts = 1, {}
+	while true do
+		local _, invalid = utf8.len(text, start)
+		if not invalid then
+			table.insert(parts, text:sub(start))
+			return table.concat(parts)
+		end
+		table.insert(parts, text:sub(start, invalid - 1))
+		table.insert(parts, replacement)
+		start = invalid + 1
+	end
+end
+
 function love.errorhandler(msg)
 	msg = tostring(msg)
 
@@ -227,13 +244,14 @@ function love.errorhandler(msg)
 		return
 	end
 
+	local sanitizedmsg = sanitizeUTF8(msg)
 	if not love.graphics or not love.event or not love.graphics.isCreated() or not love.window.isOpen() then
 		local success, status
 		if love.graphics and love.event then
 			success, status = pcall(love.window.setMode, 800, 600)
 		end
 		if not success or not status then
-			love.window.showMessageBox("Initialization error", msg, "error", false)
+			love.window.showMessageBox("Initialization error", sanitizedmsg, "error", false)
 			return
 		end
 	end
@@ -260,22 +278,16 @@ function love.errorhandler(msg)
 
 	love.graphics.setColor(1, 1, 1)
 
-	local trace = debug.traceback()
+	local trace = sanitizeUTF8(debug.traceback())
 
 	love.graphics.origin()
-
-	local sanitizedmsg = {}
-	for char in msg:gmatch(utf8.charpattern) do
-		table.insert(sanitizedmsg, char)
-	end
-	sanitizedmsg = table.concat(sanitizedmsg)
 
 	local err = {}
 
 	table.insert(err, "Error\n")
 	table.insert(err, sanitizedmsg)
 
-	if #sanitizedmsg ~= #msg then
+	if sanitizedmsg ~= msg then
 		table.insert(err, "Invalid UTF-8 string in error message.")
 	end
 

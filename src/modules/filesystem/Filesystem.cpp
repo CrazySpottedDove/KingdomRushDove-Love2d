@@ -195,7 +195,13 @@ std::string Filesystem::canonicalizeRealPath(const std::string &p) const
 {
 	try
 	{
+#ifdef LOVE_WINDOWS
+		// Narrow filesystem paths use the Windows code page, including for ".".
+		const auto path = std::filesystem::weakly_canonical(to_widestr(p));
+		return to_utf8(path.c_str());
+#else
 		return std::filesystem::weakly_canonical(p).string();
+#endif
 	}
 	catch (std::exception &)
 	{

@@ -56,6 +56,16 @@ local function checkResumeWithStatus()
 	assert(coroutine.status(co) == "dead")
 end
 
+local function checkWindowsPaths()
+	local full = love.path.getFull
+	local cwd = full(love.filesystem.getWorkingDirectory())
+	assert(require("utf8").len(cwd))
+	assert(full(".") == cwd)
+	-- An unmappable component must still be normalized, even in an ASCII checkout.
+	local prefix = love.path.endslash(cwd)
+	assert(full(prefix .. "中文🚀/../启动.lua") == prefix .. "启动.lua")
+end
+
 local function checkFontFallbacks()
 	local g = love.graphics
 	local canvas = g.newCanvas(128, 48, { dpiscale = 1 })
@@ -120,6 +130,7 @@ function love.load()
 	assert(jit and require("ffi"))
 	assert(type(love.system.setTargetFrameRate) == "function")
 	print(jit.version, love.graphics.getRendererInfo())
+	if jit.os == "Windows" then checkWindowsPaths() end
 	checkResumeWithStatus()
 	checkFontFallbacks()
 	checkTextShaping()
