@@ -187,7 +187,11 @@ local function permanent()
     if jit.dovepins then
         local tables, dirty, refs, _, swept = jit.dovepins()
         assert(tables == 515 and dirty == 0)
+        local _, _, capacity, _, buckets, chains = jit.dovesweep()
         repeat until gc.step(1)
+        local _, _, _, _, visited, active = jit.dovesweep()
+        assert(visited - buckets == capacity)
+        assert(active > chains and active - chains < capacity)
         local _, _, r, _, s = jit.dovepins()
         assert(r == refs and s == swept)
     end
@@ -253,6 +257,48 @@ end
 local finalized = ownership()
 twice()
 assert(finalized() == 2)
+
+-- All userdata live, then garbage at the head and deep in the list.
+local function separation()
+    local live, order, revived = {}, {}, nil
+    local function make(i)
+        local u = newproxy(true)
+        getmetatable(u).__gc = function(self)
+            order[#order + 1] = i
+            if i == 1 then revived = self end
+        end
+        return u
+    end
+    for i = 1, 128 do live[i] = make(i) end
+    twice()
+    local inspect = jit.dovesweep
+    if inspect then jit.dovestats(true) end
+    local checks = inspect and select(4, inspect())
+    repeat until gc.step(1)
+    if inspect then assert(select(4, inspect()) == checks) end
+    assert(#order == 0)
+    live[128] = nil
+    repeat until gc.step(1)
+    assert(#order == 1 and order[1] == 128)
+    if inspect then assert(select(4, inspect()) == checks + 1) end
+    live[1], live[66] = nil, nil
+    repeat until gc.step(1)
+    assert(order[2] == 66 and order[3] == 1 and revived)
+    revived = nil
+    twice()
+    assert(#order == 3)
+    -- Allocate during marking, then interrupt it with a full collection.
+    assert(not gc.step() and gc.status())
+    live[129] = make(129)
+    live[130] = make(130)
+    live[129] = nil
+    twice()
+    assert(#order == 4 and order[4] == 129)
+    live = nil
+    twice()
+    assert(#order == 130)
+end
+separation()
 
 -- Only net growth since the last completed cycle can start idle work.
 local function idle()

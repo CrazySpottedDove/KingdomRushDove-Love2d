@@ -199,13 +199,17 @@ index d159360..eecf385 100644
    lj_lib_prereg(L, LUA_TABLIBNAME ".clear", luaopen_table_clear, tabV(L->top-1));
    return 1;
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index d9581d2..02f15d9 100644
+index d9581d2..0dd9c08 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
-@@ -29,6 +29,31 @@
+@@ -29,8 +29,38 @@
  #include "lj_vm.h"
  #include "lj_vmevent.h"
  
++#if defined(_MSC_VER) && LJ_TARGET_X86ORX64
++#include <xmmintrin.h>
++#endif
++
 +#if LJ_TARGET_WINDOWS
 +#include <windows.h>
 +uint64_t lj_dove_ticks(void)
@@ -233,8 +237,19 @@ index d9581d2..02f15d9 100644
 +
  #define GCSTEPSIZE	1024u
  #define GCSWEEPMAX	40
++#define GCSTRBATCH	32
  #define GCSWEEPCOST	10
-@@ -89,6 +114,303 @@ static void gc_mark(global_State *g, GCobj *o)
+ #define GCFINALIZECOST	100
+ 
+@@ -63,6 +93,7 @@ static void gc_mark(global_State *g, GCobj *o)
+   white2gray(o);
+   if (LJ_UNLIKELY(gct == ~LJ_TUDATA)) {
+     GCtab *mt = tabref(gco2ud(o)->metatable);
++    g->gc.udmarked++;
+     gray2black(o);  /* Userdata are never gray. */
+     if (mt) gc_markobj(g, mt);
+     gc_markobj(g, tabref(gco2ud(o)->env));
+@@ -89,6 +120,303 @@ static void gc_mark(global_State *g, GCobj *o)
    }
  }
  
@@ -538,20 +553,50 @@ index d9581d2..02f15d9 100644
  /* Mark GC roots. */
  static void gc_mark_gcroot(global_State *g)
  {
-@@ -102,8 +424,11 @@ static void gc_mark_gcroot(global_State *g)
+@@ -102,8 +430,12 @@ static void gc_mark_gcroot(global_State *g)
  static void gc_mark_start(global_State *g)
  {
    setgcrefnull(g->gc.gray);
 -  setgcrefnull(g->gc.grayagain);
 +  gc_resetdirty(g);
    setgcrefnull(g->gc.weak);
++  g->gc.udmarked = 0;
 +  g->gc.dirtyindex = 0;
 +  g->gc.pinmark = g->gc.pins;
 +  g->gc.pinindex = 0;
    gc_markobj(g, mainthread(g));
    gc_markobj(g, tabref(mainthread(g)->env));
    gc_marktv(g, &g->registrytv);
-@@ -325,6 +650,7 @@ static size_t propagatemark(global_State *g)
+@@ -143,7 +475,14 @@ size_t lj_gc_separateudata(global_State *g, int all)
+   size_t m = 0;
+   GCRef *p = &mainthread(g)->nextgc;
+   GCobj *o;
+-  while ((o = gcref(*p)) != NULL) {
++  /* Every reachable userdata was marked once. Stop after the last white
++  ** one, often before touching the list at all. Pending finalizers from
++  ** an interrupted cycle can only overestimate the remaining count.
++  ** Shutdown must examine the entire list regardless of color. */
++  MSize left = g->gc.udnum - g->gc.udmarked;
++  lj_assertG(all || g->gc.udmarked <= g->gc.udnum, "bad userdata count");
++  while ((all || left) && (o = gcref(*p)) != NULL) {
++    if (!all && iswhite(o)) left--;
+     if (!(iswhite(o) || all) || isfinalized(gco2ud(o))) {
+       p = &o->gch.nextgc;  /* Nothing to do. */
+     } else if (!lj_meta_fastg(g, tabref(gco2ud(o)->metatable), MM_gc)) {
+@@ -164,6 +503,12 @@ size_t lj_gc_separateudata(global_State *g, int all)
+       }
+     }
+   }
++#ifdef LUA_USE_ASSERT
++  if (!all) {
++    for (o = gcref(*p); o; o = gcnext(o))
++      lj_assertG(!iswhite(o), "missed white userdata");
++  }
++#endif
+   return m;
+ }
+ 
+@@ -325,6 +670,7 @@ static size_t propagatemark(global_State *g)
    GCobj *o = gcref(g->gc.gray);
    int gct = o->gch.gct;
    lj_assertG(isgray(o), "propagation of non-gray object");
@@ -559,7 +604,7 @@ index d9581d2..02f15d9 100644
    gray2black(o);
    setgcrefr(g->gc.gray, o->gch.gclist);  /* Remove from gray list. */
    if (LJ_LIKELY(gct == ~LJ_TTAB)) {
-@@ -412,7 +738,13 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
+@@ -412,7 +758,13 @@ static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
      if (((o->gch.marked ^ LJ_GC_WHITES) & ow)) {  /* Black or current white? */
        lj_assertG(!isdead(g, o) || (o->gch.marked & LJ_GC_FIXED),
  		 "sweep of undead object");
@@ -574,7 +619,7 @@ index d9581d2..02f15d9 100644
        p = &o->gch.nextgc;
      } else {  /* Otherwise value is dead, free it. */
        lj_assertG(isdead(g, o) || ow == LJ_GC_SFIXED,
-@@ -436,7 +768,7 @@ static void gc_sweepstr(global_State *g, GCRef *chain)
+@@ -436,7 +788,7 @@ static void gc_sweepstr(global_State *g, GCRef *chain)
    GCRef *p = &q;
    GCobj *o;
    setgcrefp(q, (u & ~(uintptr_t)1));
@@ -583,7 +628,39 @@ index d9581d2..02f15d9 100644
      if (((o->gch.marked ^ LJ_GC_WHITES) & ow)) {  /* Black or current white? */
        lj_assertG(!isdead(g, o) || (o->gch.marked & LJ_GC_FIXED),
  		 "sweep of undead string");
-@@ -604,6 +936,7 @@ void lj_gc_finalize_cdata(lua_State *L)
+@@ -452,6 +804,31 @@ static void gc_sweepstr(global_State *g, GCRef *chain)
+   setgcrefp(*chain, (gcrefu(q) | (u & 1)));
+ }
+ 
++/* Gather dynamic chains in bucket order. Their first strings are often
++** far apart in memory. Fetch them while checking the other anchors. */
++static LJ_NOINLINE MSize gc_sweepstrbatch(global_State *g)
++{
++  GCRef *tab = g->str.tab + g->gc.sweepstr;
++  MSize n = g->str.mask + 1 - g->gc.sweepstr;
++  MSize i, used = 0;
++  uint8_t active[GCSTRBATCH];
++  if (n > GCSTRBATCH) n = GCSTRBATCH;
++  for (i = 0; i < n; i++) {
++    if (strchain(tab[i]) != NULL && !(gcrefu(tab[i]) & STR_PIN)) {
++#if defined(_MSC_VER) && LJ_TARGET_X86ORX64
++      _mm_prefetch((const char *)strchain(tab[i]), _MM_HINT_T0);
++#elif defined(__GNUC__)
++      __builtin_prefetch(strchain(tab[i]));
++#endif
++      active[used++] = (uint8_t)i;
++    }
++  }
++  for (i = 0; i < used; i++)
++    gc_sweepstr(g, &tab[active[i]]);
++  g->gc.sweepstr += n;
++  return n;
++}
++
+ /* Check whether we can clear a key or a value slot from a table. */
+ static int gc_mayclear(cTValue *o, int val)
+ {
+@@ -604,6 +981,7 @@ void lj_gc_finalize_cdata(lua_State *L)
  void lj_gc_freeall(global_State *g)
  {
    MSize i;
@@ -591,7 +668,7 @@ index d9581d2..02f15d9 100644
    /* Free everything, except super-fixed objects (the main thread). */
    g->gc.currentwhite = LJ_GC_WHITES | LJ_GC_SFIXED;
    gc_fullsweep(g, &g->gc.root);
-@@ -642,6 +975,8 @@ static void atomic(global_State *g, lua_State *L)
+@@ -642,6 +1020,8 @@ static void atomic(global_State *g, lua_State *L)
  
    lj_buf_shrink(L, &g->tmpbuf);  /* Shrink temp buffer. */
  
@@ -600,7 +677,7 @@ index d9581d2..02f15d9 100644
    /* Prepare for sweep phase. */
    g->gc.currentwhite = (uint8_t)otherwhite(g);  /* Flip current white. */
    g->strempty.marked = g->gc.currentwhite;
-@@ -658,6 +993,7 @@ static size_t gc_onestep(lua_State *L)
+@@ -658,6 +1038,7 @@ static size_t gc_onestep(lua_State *L)
      gc_mark_start(g);  /* Start a new GC cycle by marking all GC roots. */
      return 0;
    case GCSpropagate:
@@ -608,7 +685,22 @@ index d9581d2..02f15d9 100644
      if (gcref(g->gc.gray) != NULL)
        return propagatemark(g);  /* Propagate one gray object. */
      g->gc.state = GCSatomic;  /* End of mark phase. */
-@@ -716,6 +1052,59 @@ static size_t gc_onestep(lua_State *L)
+@@ -671,12 +1052,12 @@ static size_t gc_onestep(lua_State *L)
+     return 0;
+   case GCSsweepstring: {
+     GCSize old = g->gc.total;
+-    gc_sweepstr(g, &g->str.tab[g->gc.sweepstr++]);  /* Sweep one chain. */
++    MSize n = gc_sweepstrbatch(g);
+     if (g->gc.sweepstr > g->str.mask)
+       g->gc.state = GCSsweep;  /* All string hash chains sweeped. */
+     lj_assertG(old >= g->gc.total, "sweep increased memory");
+     g->gc.estimate -= old - g->gc.total;
+-    return GCSWEEPCOST;
++    return n * GCSWEEPCOST;
+     }
+   case GCSsweep: {
+     GCSize old = g->gc.total;
+@@ -716,6 +1097,60 @@ static size_t gc_onestep(lua_State *L)
    }
  }
  
@@ -642,7 +734,8 @@ index d9581d2..02f15d9 100644
 +  start = now = lj_dove_ticks();
 +  do {
 +    int state = g->gc.state;
-+    unsigned int n = state == GCSfinalize ? 1 : 32;
++    /* Check the deadline after every string batch or finalizer. */
++    unsigned int n = (state == GCSsweepstring || state == GCSfinalize) ? 1 : 32;
 +    /* If atomic is unlikely to fit, give it a fresh slice. Defer at most
 +    ** once, even if all subsequent frames also have very little slack. */
 +    if (state == GCSatomic && entry != GCSatomic &&
@@ -668,7 +761,7 @@ index d9581d2..02f15d9 100644
  /* Perform a limited amount of incremental GC steps. */
  int LJ_FASTCALL lj_gc_step(lua_State *L)
  {
-@@ -731,7 +1120,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -731,7 +1166,7 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    do {
      lim -= (GCSize)gc_onestep(L);
      if (g->gc.state == GCSpause) {
@@ -677,7 +770,7 @@ index d9581d2..02f15d9 100644
        g->vmstate = ostate;
        return 1;  /* Finished a GC cycle. */
      }
-@@ -778,7 +1167,7 @@ void lj_gc_fullgc(lua_State *L)
+@@ -778,7 +1213,7 @@ void lj_gc_fullgc(lua_State *L)
    if (g->gc.state <= GCSatomic) {  /* Caught somewhere in the middle. */
      setmref(g->gc.sweep, &g->gc.root);  /* Sweep everything (preserving it). */
      setgcrefnull(g->gc.gray);  /* Reset lists from partial propagation. */
@@ -686,7 +779,7 @@ index d9581d2..02f15d9 100644
      setgcrefnull(g->gc.weak);
      g->gc.state = GCSsweepstring;  /* Fast forward to the sweep phase. */
      g->gc.sweepstr = 0;
-@@ -790,7 +1179,7 @@ void lj_gc_fullgc(lua_State *L)
+@@ -790,7 +1225,7 @@ void lj_gc_fullgc(lua_State *L)
    /* Now perform a full GC. */
    g->gc.state = GCSpause;
    do { gc_onestep(L); } while (g->gc.state != GCSpause);
@@ -750,10 +843,10 @@ index b44095d..dca327e 100644
  
  /* Barrier for stores to any other object. TValue and GCobj variant. */
 diff --git a/src/lj_obj.h b/src/lj_obj.h
-index 855727b..ed8f3d9 100644
+index 855727b..287ee9c 100644
 --- a/src/lj_obj.h
 +++ b/src/lj_obj.h
-@@ -608,6 +608,13 @@ typedef struct GCState {
+@@ -608,6 +608,14 @@ typedef struct GCState {
    GCRef grayagain;	/* List of objects for atomic traversal. */
    GCRef weak;		/* List of weak tables (to be cleared). */
    GCRef mmudata;	/* List of userdata (to be finalized). */
@@ -761,6 +854,7 @@ index 855727b..ed8f3d9 100644
 +  MSize pinindex, pinhint;
 +  GCRef *dirty;  /* Changed pinned tables, rooted until last unpin. */
 +  MSize ndirty, dirtyindex, dirtycap, pintabs;
++  MSize udnum, udmarked;  /* Allocated userdata and marks before separation. */
 +  MSize cycles;  /* Completed cycles, including automatic collections. */
 +  GCSize lasttotal;  /* Heap size at last cycle completion. */
 +  uint64_t atomicticks;  /* Most recent idle atomic phase. */
@@ -970,3 +1064,23 @@ index 4296d10..a7bed34 100644
  LJ_FUNCA GCtab * LJ_FASTCALL lj_tab_dup(lua_State *L, const GCtab *kt);
  LJ_FUNC void LJ_FASTCALL lj_tab_clear(GCtab *t);
  LJ_FUNC void LJ_FASTCALL lj_tab_free(global_State *g, GCtab *t);
+diff --git a/src/lj_udata.c b/src/lj_udata.c
+index 1e75be8..a4f5fa8 100644
+--- a/src/lj_udata.c
++++ b/src/lj_udata.c
+@@ -15,6 +15,7 @@ GCudata *lj_udata_new(lua_State *L, MSize sz, GCtab *env)
+ {
+   GCudata *ud = lj_mem_newt(L, sizeof(GCudata) + sz, GCudata);
+   global_State *g = G(L);
++  g->gc.udnum++;
+   newwhite(g, ud);  /* Not finalized. */
+   ud->gct = ~LJ_TUDATA;
+   ud->udtype = UDTYPE_USERDATA;
+@@ -31,6 +32,7 @@ GCudata *lj_udata_new(lua_State *L, MSize sz, GCtab *env)
+ void LJ_FASTCALL lj_udata_free(global_State *g, GCudata *ud)
+ {
+   lj_mem_free(g, ud, sizeudata(ud));
++  g->gc.udnum--;
+ }
+ 
+ #if LJ_64
