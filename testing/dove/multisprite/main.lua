@@ -78,6 +78,79 @@ local function checkStreamReuse(textures)
 	end
 end
 
+local function checkBuffer(textures, shader)
+	local ffi = require("ffi")
+	local Command = ffi.typeof([[
+		struct {
+			uint32_t frame;
+			float x, y, angle, sx, sy, ox, oy, kx, ky;
+			float r, g, b, a;
+		}
+	]])
+	assert(ffi.sizeof(Command) == 56)
+	local data = love.data.newByteData(#textures * ffi.sizeof(Command))
+	local commands = ffi.cast(ffi.typeof("$ *", Command), data:getFFIPointer())
+	local reference = G.newMultiSpriteBatch(1, "dynamic")
+	local batch = G.newMultiSpriteBatch(1, "stream")
+	local quad = G.newQuad(0, 0, 4, 8, textures[1])
+	for i, tex in ipairs(textures) do
+		local c = commands[i-1]
+		c.frame = batch:registerFrame(tex, quad)
+		c.x, c.y, c.angle = 5*i - 2, 5, i == 3 and 0.4 or 0
+		c.sx, c.sy, c.ox, c.oy = i % 2 == 0 and -1 or 1, 1.1, 1, 2
+		c.kx, c.ky = i == 5 and 0.25 or 0, i == 7 and -0.2 or 0
+		c.r, c.g, c.b, c.a = 1.1, 0.7, i == 2 and -1 or 1, i / 9
+	end
+	quad:setViewport(1, 1, 3, 5)
+	for i, tex in ipairs(textures) do
+		local c = commands[i-1]
+		reference:setColor(c.r, c.g, c.b, c.a)
+		reference:add(tex, quad, c.x, c.y, c.angle, c.sx, c.sy, c.ox, c.oy, c.kx, c.ky)
+	end
+	batch:setColor(0.5, 1, 0, 1)
+	batch:addBuffer(data, 0)
+	assert(batch:getCount() == 0)
+	for _, count in ipairs({-1, 0.5, #textures + 1, 1e20}) do
+		assert(not pcall(batch.addBuffer, batch, data, count))
+	end
+	assert(not pcall(batch.addBuffer, batch, "invalid", 1))
+	local single = G.newSpriteBatch(textures[1], 1)
+	assert(not pcall(single.registerFrame, single, textures[1], quad))
+	assert(not pcall(single.addBuffer, single, data, 1))
+	batch:addBuffer(data, 1)
+	local saved = commands[1].frame
+	for _, id in ipairs({0, #textures + 1}) do
+		commands[1].frame = id
+		assert(not pcall(batch.addBuffer, batch, data, 2))
+		assert(batch:getCount() == 1 and batch:getTexture(1) == textures[1])
+	end
+	commands[1].frame = saved
+	batch:clear()
+	batch:addBuffer(data, #textures)
+	assert(batch:getCount() == #textures and batch:getColor() == 0.5)
+	batch:clearFrames()
+	assert(not pcall(batch.addBuffer, batch, data, 1))
+	for _, custom in ipairs({false, shader}) do
+		local expected, draws = render(function() G.draw(reference) end, custom or nil)
+		local actual, calls = render(function() G.draw(batch) end, custom or nil)
+		assert(actual == expected and calls == draws, "buffered sprites differ from individual adds")
+	end
+
+	batch:clear()
+	collectgarbage("collect")
+	local before = G.getStats().textures
+	commands[0].frame = batch:registerFrame(image(1), G.newQuad(0, 0, 4, 8, 4, 8))
+	collectgarbage("collect")
+	batch:addBuffer(data, 1)
+	batch:addBuffer(data, 1)
+	batch:clear()
+	collectgarbage("collect")
+	assert(G.getStats().textures == before + 1)
+	batch:clearFrames()
+	collectgarbage("collect")
+	assert(G.getStats().textures == before, "clearFrames kept a texture alive")
+end
+
 function love.load()
 	print(G.getRendererInfo())
 	local textures = {}
@@ -202,6 +275,7 @@ function love.load()
 	stream:clear()
 	collectgarbage("collect")
 	assert(G.getStats().textures == count, "multi-texture shader kept old textures alive")
+	checkBuffer(textures, shader)
 	checkStreamReuse(textures)
 	print("Dove multi-texture SpriteBatch OK")
 	if love.system.getOS() == "Android" then

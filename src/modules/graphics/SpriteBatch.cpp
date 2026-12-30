@@ -29,9 +29,11 @@
 
 // C++
 #include <algorithm>
+#include <climits>
 
 // C
 #include <stddef.h>
+#include <string.h>
 
 namespace love
 {
@@ -45,6 +47,12 @@ static constexpr int MAX_SPRITE_TEXTURES = 8;
 
 struct SpriteBatch::MultiTexture
 {
+	struct Frame
+	{
+		StrongRef<Texture> texture;
+		StrongRef<Quad> quad;
+	};
+	std::vector<Frame> frames;
 	StrongRef<Shader> shader;
 	std::vector<StrongRef<Texture>> textures;
 	bool customAttributes = false;
@@ -255,6 +263,101 @@ int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index
 	return index;
 }
 
+int SpriteBatch::registerFrame(Texture *tex, Quad *quad)
+{
+	if (!multi)
+		throw love::Exception("registerFrame requires a multi-texture SpriteBatch.");
+
+	checkSpriteTexture(tex);
+	if (multi->frames.size() >= INT_MAX)
+		throw love::Exception("Too many registered SpriteBatch frames.");
+
+	multi->frames.push_back({tex, quad});
+	return (int) multi->frames.size();
+}
+
+void SpriteBatch::clearFrames()
+{
+	if (!multi)
+		throw love::Exception("clearFrames requires a multi-texture SpriteBatch.");
+
+	multi->frames.clear();
+}
+
+static inline Colorf clampSpriteColor(const Colorf &c)
+{
+	return Colorf(std::min(std::max(c.r, 0.0f), 1.0f),
+	              std::min(std::max(c.g, 0.0f), 1.0f),
+	              std::min(std::max(c.b, 0.0f), 1.0f),
+	              std::min(std::max(c.a, 0.0f), 1.0f));
+}
+
+void SpriteBatch::addBuffer(const void *data, int count)
+{
+	static_assert(sizeof(SpriteCommand) == 56, "Unexpected sprite command layout.");
+	if (!multi)
+		throw love::Exception("addBuffer requires a multi-texture SpriteBatch.");
+
+	constexpr int limit = INT_MAX / (4 * sizeof(XYf_STPf_RGBAub));
+	if (count < 0 || count > limit - next)
+		throw love::Exception("Invalid SpriteBatch command count.");
+	if (count == 0)
+		return;
+
+	int end = next + count;
+	if (end > size)
+	{
+		int capacity = std::max(end, size > limit / 2 ? limit : size * 2);
+		multi->textures.reserve(capacity);
+		setBufferSize(capacity);
+	}
+
+	auto vertices = (XYf_STPf_RGBAub *) vertex_data + 4 * next;
+	const auto *bytes = (const uint8 *) data;
+	for (int i = 0; i < count; i++, vertices += 4)
+	{
+		SpriteCommand cmd;
+		memcpy(&cmd, bytes + i * sizeof(cmd), sizeof(cmd));
+		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
+		{
+			multi->textures.resize(next);
+			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
+		}
+
+		const auto &frame = multi->frames[cmd.frame - 1];
+		multi->textures.emplace_back(frame.texture);
+		const Vector2 *positions = frame.quad->getVertexPositions();
+		const Vector2 *uv = frame.quad->getVertexTexCoords();
+
+		if (cmd.angle == 0 && cmd.kx == 0 && cmd.ky == 0)
+		{
+			float left = cmd.x - cmd.ox * cmd.sx;
+			float top = cmd.y - cmd.oy * cmd.sy;
+			vertices[0].x = vertices[1].x = left;
+			vertices[0].y = vertices[2].y = top;
+			vertices[2].x = vertices[3].x = left + positions[2].x * cmd.sx;
+			vertices[1].y = vertices[3].y = top + positions[1].y * cmd.sy;
+		}
+		else
+		{
+			Matrix4 m(cmd.x, cmd.y, cmd.angle, cmd.sx, cmd.sy, cmd.ox, cmd.oy, cmd.kx, cmd.ky);
+			m.transformXY(vertices, positions, 4);
+		}
+
+		Color32 tint = toColor32(clampSpriteColor(Colorf(cmd.r, cmd.g, cmd.b, cmd.a)));
+		for (int j = 0; j < 4; j++)
+		{
+			vertices[j].s = uv[j].x;
+			vertices[j].t = uv[j].y;
+			vertices[j].p = 0;
+			vertices[j].color = tint;
+		}
+	}
+
+	modified_sprites.encapsulate(next, count);
+	next = end;
+}
+
 void SpriteBatch::clear()
 {
 	if (multi)
@@ -367,11 +470,7 @@ Texture *SpriteBatch::getTexture(int index) const
 
 void SpriteBatch::setColor(const Colorf &c)
 {
-	colorf.r = std::min(std::max(c.r, 0.0f), 1.0f);
-	colorf.g = std::min(std::max(c.g, 0.0f), 1.0f);
-	colorf.b = std::min(std::max(c.b, 0.0f), 1.0f);
-	colorf.a = std::min(std::max(c.a, 0.0f), 1.0f);
-
+	colorf = clampSpriteColor(c);
 	color = toColor32(colorf);
 }
 

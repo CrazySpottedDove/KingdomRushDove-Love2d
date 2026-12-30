@@ -60,6 +60,9 @@ end
 | 多纹理批次方法 | 行为 |
 | --- | --- |
 | `batch:add(texture, [quad,] ...)` | 返回从 1 开始的精灵编号。省略 Quad 时绘制整张纹理。后续参数支持原有位置、旋转、缩放等参数或 Transform。 |
+| `batch:registerFrame(texture, quad)` | 注册一对纹理和 Quad，返回当前批次内从 1 开始的帧编号。批次持有这两个对象。 |
+| `batch:addBuffer(byteData, count)` | 依次追加前 count 条指令。调用返回后可以立即复用 ByteData。批次的当前颜色保持不变。 |
+| `batch:clearFrames()` | 清空注册表并释放对应引用。旧编号失效，后续注册可以复用编号。已经追加的精灵仍然有效。 |
 | `batch:set(id, texture, [quad,] ...)` | 重写已有精灵的纹理、几何、颜色和变换。 |
 | `batch:getTexture(id)` | 读取指定精灵的纹理。 |
 | `batch:setTexture(texture, id)` | 仅替换纹理，保持原来的顶点位置和归一化 UV。尺寸改变时可用 `set` 重建几何。 |
@@ -69,7 +72,23 @@ end
 
 自定义 Shader 下按连续同纹理的精灵分组，继续使用原有的 `MainTex` 和二维 UV。改变 Shader、混合模式、裁剪区域、Canvas 或其他绘制状态前，先绘制当前批次。批次不会保存每个精灵的图形状态。跨版本插件可以通过 `if love.graphics.newMultiSpriteBatch then ... end` 探测支持。
 
-在游戏的 `all/render_utils.lua` 中接入时，图集变化只需更新当前纹理并传给 `add`，不再为每次图集变化调用 `draw` 和 `clear`。使用 `dist/linux/bin/love testing/dove/multisprite --renderers opengl` 验证绘制结果和调用次数，也可指定 `vulkan`。
+### 批量提交精灵
+
+游戏的 `all/render_utils.lua` 通过 LuaJIT FFI 写入可复用的 `love.data.newByteData`。每条指令采用本机字节序，长度为 56 字节。使用 `getFFIPointer()` 时必须保留 ByteData 对象的强引用。
+
+```c
+struct SpriteCommand {
+    uint32_t frame;
+    float x, y, angle, sx, sy, ox, oy, kx, ky;
+    float r, g, b, a;
+};
+```
+
+`frame` 来自 `registerFrame`。变换参数顺序与 `add` 相同，角度用弧度，颜色分量范围为 0 到 1。所有字段都需要赋值，原始大小和原色对应 `sx = sy = r = g = b = a = 1`。提交时读取 Quad 的当前视口。指令数量超出缓冲区或帧编号无效时，整次追加失败。
+
+缓冲区写满时可继续调用 `addBuffer`，中途无需绘制。绘制后调用 `clear()` 可以复用注册表。图集卸载或替换后调用 `clearFrames()` 并丢弃缓存的编号。
+
+使用 `dist/linux/bin/love testing/dove/multisprite --renderers opengl` 验证像素、绘制次数、指令校验和资源释放，也可指定 `vulkan`。
 
 ### Vulkan 顶点上传与 Android 支持
 

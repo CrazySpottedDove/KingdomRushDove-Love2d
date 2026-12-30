@@ -22,6 +22,9 @@
 #include "wrap_SpriteBatch.h"
 #include "Texture.h"
 #include "wrap_Texture.h"
+#include "wrap_Quad.h"
+#include "data/wrap_ByteData.h"
+#include <climits>
 
 namespace love
 {
@@ -83,6 +86,35 @@ static int w_SpriteBatch_addLayer_or_setLayer(lua_State *L, SpriteBatch *t, int 
 	});
 
 	return index;
+}
+
+static int w_SpriteBatch_registerFrame(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	Texture *texture = luax_checktexture(L, 2);
+	Quad *quad = luax_checkquad(L, 3);
+	int id = 0;
+	luax_catchexcept(L, [&]() { id = t->registerFrame(texture, quad); });
+	lua_pushinteger(L, id);
+	return 1;
+}
+
+static int w_SpriteBatch_clearFrames(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	return luax_catchexcept(L, [&]() { t->clearFrames(); });
+}
+
+static int w_SpriteBatch_addBuffer(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	auto buffer = data::luax_checkbytedata(L, 2);
+	double count = luaL_checknumber(L, 3);
+	if (!(count >= 0 && count <= INT_MAX && count == (int) count)
+		|| (size_t) count > buffer->getSize() / sizeof(SpriteBatch::SpriteCommand))
+		return luaL_argerror(L, 3, "expected a whole number of sprite commands within the ByteData");
+
+	return luax_catchexcept(L, [&]() { t->addBuffer(buffer->getData(), (int) count); });
 }
 
 int w_SpriteBatch_add(lua_State *L)
@@ -286,6 +318,9 @@ int w_SpriteBatch_getDrawRange(lua_State *L)
 static const luaL_Reg w_SpriteBatch_functions[] =
 {
 	{ "add", w_SpriteBatch_add },
+	{ "registerFrame", w_SpriteBatch_registerFrame },
+	{ "clearFrames", w_SpriteBatch_clearFrames },
+	{ "addBuffer", w_SpriteBatch_addBuffer },
 	{ "set", w_SpriteBatch_set },
 	{ "addLayer", w_SpriteBatch_addLayer },
 	{ "setLayer", w_SpriteBatch_setLayer },

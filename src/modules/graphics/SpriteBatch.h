@@ -63,6 +63,18 @@ public:
 	int addLayer(int layer, const Matrix4 &m, int index = -1);
 	int addLayer(int layer, Quad *quad, const Matrix4 &m, int index = -1);
 
+	// Dove: native-endian ByteData records. Frame IDs are one-based and local to this batch.
+	struct SpriteCommand
+	{
+		uint32 frame;
+		float x, y, angle, sx, sy, ox, oy, kx, ky;
+		float r, g, b, a;
+	};
+
+	int registerFrame(Texture *tex, Quad *quad);
+	void clearFrames();
+	void addBuffer(const void *data, int count);
+
 	void clear();
 
 	void flush();
