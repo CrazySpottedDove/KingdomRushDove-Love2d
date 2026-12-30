@@ -187,8 +187,10 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 	}
 
 	// Create the virtual machine.
+	love_startupMark("lua.begin");
 	lua_State *L = luaL_newstate();
 	luaL_openlibs(L);
+	love_startupMark("lua.libs");
 
 	// LuaJIT-specific setup needs to be done as early as possible - before
 	// get_app_arguments because that loads external library code. This is also
@@ -197,6 +199,7 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 	lua_getglobal(L, "require");
 	lua_pushstring(L, "love.jitsetup");
 	lua_call(L, 1, 0);
+	love_startupMark("lua.jit");
 
 #ifdef LOVE_LEGENDARY_APP_ARGV_HACK
 	int hack_argc = 0;
@@ -235,6 +238,7 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 	lua_getglobal(L, "require");
 	lua_pushstring(L, "love");
 	lua_call(L, 1, 1); // leave the returned table on the stack.
+	love_startupMark("love.core");
 
 	// Add love._exe = true.
 	// This indicates that we're running the standalone version of love, and not
@@ -256,6 +260,7 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 	lua_getglobal(L, "require");
 	lua_pushstring(L, "love.boot");
 	lua_call(L, 1, 1);
+	love_startupMark("love.boot");
 
 	// Turn the returned boot function into a coroutine and call it until done.
 	lua_newthread(L);
@@ -304,6 +309,7 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 
 int main(int argc, char **argv)
 {
+	love_startupMark("main");
 	if (strcmp(LOVE_VERSION_STRING, love_version()) != 0)
 	{
 		printf("Version mismatch detected!\nLOVE binary is version %s\n"

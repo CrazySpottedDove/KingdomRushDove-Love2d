@@ -18,6 +18,7 @@
  * 3. This notice may not be removed or altered from any source distribution.
  **/
 
+#include "modules/love/love.h"
 #include "Audio.h"
 #include "common/delay.h"
 #include "RecordingDevice.h"
@@ -129,7 +130,9 @@ Audio::Audio()
 #endif
 
 		// Passing null for default device.
+		love_startupMark("openal.begin");
 		device = alcOpenDevice(nullptr);
+		love_startupMark("openal.device");
 
 		if (device == nullptr)
 			throw love::Exception("Could not open device.");
@@ -139,6 +142,7 @@ Audio::Audio()
 		std::vector<ALint> attribs = computeContextAttribs();
 
 		context = alcCreateContext(device, attribs.data());
+		love_startupMark("openal.context");
 
 		if (context == nullptr)
 			throw love::Exception("Could not create context: %s", alcGetString(device, alcGetError(device)));
@@ -149,6 +153,7 @@ Audio::Audio()
 
 #ifdef ALC_EXT_EFX
 	initializeEFX();
+	love_startupMark("openal.efx");
 
 	alcGetIntegerv(device, ALC_MAX_AUXILIARY_SENDS, 1, &MAX_SOURCE_EFFECTS);
 

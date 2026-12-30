@@ -30,6 +30,10 @@
 // C++
 #include <string>
 #include <sstream>
+#ifdef DOVE_PROFILE_STARTUP
+#include <utility>
+#include <vector>
+#endif
 
 #ifdef LOVE_WINDOWS
 #define WIN32_LEAN_AND_MEAN
@@ -282,6 +286,37 @@ static int w_print_sdl_log(lua_State *L)
 
 	SDL_Log("[LOVE] %s", outstring.c_str());
 	return 0;
+}
+#endif
+
+#ifdef DOVE_PROFILE_STARTUP
+// Buffer on the calling thread so startup does not wait for log I/O.
+static thread_local std::vector<std::pair<long long, std::string>> startupMarks;
+
+void love_startupMark(const char *name)
+{
+	LARGE_INTEGER counter;
+	QueryPerformanceCounter(&counter);
+	startupMarks.emplace_back(counter.QuadPart, name);
+}
+
+static int w_startupMark(lua_State *L)
+{
+	if (!lua_isnone(L, 1))
+	{
+		love_startupMark(luaL_checkstring(L, 1));
+		return 0;
+	}
+
+	LARGE_INTEGER frequency;
+	QueryPerformanceFrequency(&frequency);
+	std::ostringstream out;
+	out << frequency.QuadPart << '\n';
+	for (const auto &mark : startupMarks)
+		out << mark.first << '\t' << mark.second << '\n';
+	lua_pushstring(L, out.str().c_str());
+	startupMarks.clear();
+	return 1;
 }
 #endif
 
@@ -614,6 +649,11 @@ int luaopen_love(lua_State *L)
 	lua_pop(L, 1);
 
 	love::luax_insistglobal(L, "love");
+
+#ifdef DOVE_PROFILE_STARTUP
+	lua_pushcfunction(L, w_startupMark);
+	lua_setfield(L, -2, "_startupMark");
+#endif
 
 	// Set version information.
 	lua_pushstring(L, love::VERSION);

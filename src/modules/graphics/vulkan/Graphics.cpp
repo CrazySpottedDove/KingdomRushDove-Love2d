@@ -18,6 +18,7 @@
  * 3. This notice may not be removed or altered from any source distribution.
  **/
 
+#include "modules/love/love.h"
 #include "common/Exception.h"
 #include "common/pixelformat.h"
 #include "common/version.h"
@@ -121,6 +122,7 @@ Graphics::Graphics()
 	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 		throw love::Exception("Could not initialize SDL video subsystem (%s)", SDL_GetError());
 
+	love_startupMark("vk.begin");
 	if (!SDL_Vulkan_LoadLibrary(nullptr))
 	{
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -136,6 +138,7 @@ Graphics::Graphics()
 	}
 
 	volkInitializeCustom(handler);
+	love_startupMark("vk.loader");
 
 	if (isDebugEnabled() && !checkValidationSupport())
 	{
@@ -188,6 +191,7 @@ Graphics::Graphics()
 		createInfo.ppEnabledLayerNames = validationLayers.data();
 	}
 
+	love_startupMark("vk.instance.begin");
 	VkResult result = vkCreateInstance(&createInfo, nullptr, &instance);
 	if (result != VK_SUCCESS)
 	{
@@ -197,9 +201,11 @@ Graphics::Graphics()
 	}
 
 	volkLoadInstance(instance);
+	love_startupMark("vk.instance");
 
 	// Reject unsupported devices before choosing Vulkan over another backend.
 	enumerateDevices();
+	love_startupMark("vk.enumerate");
 	if (deviceCandidates.empty())
 	{
 		vkDestroyInstance(instance, nullptr);
@@ -701,20 +707,26 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 		readbackCallbacks.clear();
 		readbackCallbacks.resize(MAX_FRAMES_IN_FLIGHT);
 
+		love_startupMark("vk.surface.begin");
 		createSurface(true);
+		love_startupMark("vk.surface");
 
 		auto support = createBaseObjects ? pickPhysicalDevice() : querySwapChainSupport(physicalDevice);
+		love_startupMark("vk.select");
 		if (createBaseObjects)
 		{
 			createLogicalDevice();
+			love_startupMark("vk.device");
 			createPipelineCache();
 			initVMA();
 			initCapabilities();
+			love_startupMark("vk.capabilities");
 		}
 
 		msaaSamples = getMsaaCount(settings.msaa);
 
 		createSwapChain(support);
+		love_startupMark("vk.swapchain");
 		createImageViews();
 		createColorResources();
 		createDepthResources();
@@ -781,7 +793,9 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 				vkCmdBindVertexBuffers(commandBuffers.at(currentFrame), DEFAULT_VERTEX_BUFFER_BINDING, 1, &buffer, &offset);
 			}
 
+			love_startupMark("vk.shader.begin");
 			Shader::current = Shader::getStandardShader(Shader::STANDARD_DEFAULT);
+			love_startupMark("vk.shader");
 			createQuadIndexBuffer();
 			createFanIndexBuffer();
 
@@ -2162,7 +2176,9 @@ void Graphics::createSwapChain(const SwapChainSupportDetails &swapChainSupport)
 #endif
 
 		VkSwapchainKHR newSwapChain = VK_NULL_HANDLE;
+		love_startupMark("vk.createSwapchain.begin");
 		VkResult result = vkCreateSwapchainKHR(device, &createInfo, nullptr, &newSwapChain);
+		love_startupMark("vk.createSwapchain.end");
 
 		// Maybe work around older driver bugs when passing in an old swapchain:
 		// https://github.com/love2d/love/issues/2244

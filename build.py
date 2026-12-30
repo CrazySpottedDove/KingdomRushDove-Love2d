@@ -58,9 +58,10 @@ def package_player(target, build, stage):
     print(f"{archive} ({Path(archive).stat().st_size:,} bytes)")
 
 
-def desktop(target, jobs, release):
-    build = ROOT / "build" / ("release" if release else "") / target
-    dest = build / "stage" if release else output(target, False)
+def desktop(target, jobs, release, startup):
+    variant = "startup" if startup else "release" if release else ""
+    build = ROOT / "build" / variant / target
+    dest = build / "stage" if variant else output(target, False)
     if target == "windows":
         source = MEGA
         options = [f"-DMEGA_LOVE={ROOT.as_posix()}"]
@@ -79,7 +80,8 @@ def desktop(target, jobs, release):
         options = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_LIBDIR=lib",
                    "-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib"]
     run("cmake", "-S", source, "-B", build, *options, "-DLOVE_JIT=ON",
-        "-DDOVE_PLAYER=" + ("ON" if release else "OFF"),
+        "-DDOVE_PLAYER=" + ("ON" if release or startup else "OFF"),
+        "-DDOVE_PROFILE_STARTUP=" + ("ON" if startup else "OFF"),
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", f"-DCMAKE_INSTALL_PREFIX={dest}")
     run("cmake", "--build", build, "--config", "Release", "--parallel", str(jobs))
     strip = ["--strip"] if release and target == "linux" else []
@@ -131,10 +133,13 @@ def main():
     parser.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--game", type=Path, help="Embed a .love archive in the Android APK")
     parser.add_argument("--release", action="store_true", help="Build the player runtime (unsigned by default on Android)")
+    parser.add_argument("--profile-startup", action="store_true", help="Build a separate Windows player with startup timing")
     parser.add_argument("--signing", type=Path, help="Local Android release signing properties")
     parser.add_argument("--version-code", type=int, help="Override Android versionCode")
     parser.add_argument("--version-name", help="Override Android versionName")
     args = parser.parse_args()
+    if args.profile_startup and (args.target != "windows" or args.release):
+        parser.error("--profile-startup requires windows without --release")
     if args.jobs < 1:
         parser.error("jobs must be positive")
     if args.target != "android" and (args.game or args.signing or args.version_code is not None or args.version_name):
@@ -161,7 +166,7 @@ def main():
     if args.target == "android":
         android(args.game, args.release, args.jobs, args.signing, args.version_code, args.version_name)
     else:
-        desktop(args.target, args.jobs, args.release)
+        desktop(args.target, args.jobs, args.release, args.profile_startup)
 
 
 if __name__ == "__main__":

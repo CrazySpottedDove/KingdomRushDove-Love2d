@@ -21,6 +21,7 @@
 // LOVE
 #include "common/config.h"
 #include "wrap_Filesystem.h"
+#include "modules/love/love.h"
 #include "wrap_File.h"
 #include "wrap_NativeFile.h"
 #include "wrap_FileData.h"
@@ -760,7 +761,9 @@ int w_load(lua_State *L)
 	Data *data = nullptr;
 	try
 	{
+		love_startupMark("load.begin");
 		data = instance()->read(filename.c_str());
+		love_startupMark("load.read");
 	}
 	catch (love::Exception &e)
 	{
@@ -786,6 +789,7 @@ int w_load(lua_State *L)
 	}
 #endif
 
+	love_startupMark("load.compiled");
 	data->release();
 
 	// Load the chunk, but don't run it.

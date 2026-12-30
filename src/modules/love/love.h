@@ -32,6 +32,12 @@ extern "C"
 {
 #endif
 
+#ifdef DOVE_PROFILE_STARTUP
+LOVE_EXPORT void love_startupMark(const char *name);
+#else
+#define love_startupMark(name) ((void) 0)
+#endif
+
 LOVE_EXPORT const char *love_version();
 LOVE_EXPORT const char *love_codename();
 LOVE_EXPORT int luaopen_love(lua_State *L);

@@ -34,6 +34,10 @@ def desktop():
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
+        # CPython 3.12 ignores lpDesktop. Windows uses the inherited desktop
+        # handle when STARTUPINFO has no explicit desktop name.
+        os.set_handle_inheritable(handle, True)
+        startup.lpAttributeList = {"handle_list": [handle]}
         yield dict(startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
     finally:
         user.CloseDesktop(handle)

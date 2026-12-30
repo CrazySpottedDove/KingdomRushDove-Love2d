@@ -19,6 +19,7 @@
  **/
 
 // LOVE
+#include "modules/love/love.h"
 #include "common/config.h"
 #include "graphics/Graphics.h"
 #ifdef LOVE_GRAPHICS_VULKAN
@@ -89,8 +90,10 @@ Window::Window()
 #endif
 	, contextAttribs()
 {
+	love_startupMark("sdl.begin");
 	if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 		throw love::Exception("Could not initialize SDL video subsystem (%s)", SDL_GetError());
+	love_startupMark("sdl.video");
 
 	// Make sure the screensaver doesn't activate by default.
 	setDisplaySleepEnabled(false);
@@ -619,9 +622,11 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 		createflags |= SDL_WINDOW_HIDDEN;
 #endif
 
+		love_startupMark("window.begin");
 		if (!createWindowAndContext(x, y, width, height, createflags, renderer))
 			return false;
 
+		love_startupMark("window.created");
 		SDL_SetWindowMinimumSize(window, f.minwidth, f.minheight);
 
 		if (f.fullscreen)
@@ -655,6 +660,7 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 			close(false);
 			return false;
 		}
+		love_startupMark("window.shown");
 	}
 	else
 #endif
