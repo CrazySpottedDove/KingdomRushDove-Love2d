@@ -1,8 +1,8 @@
 diff --git a/src/lib_jit.c b/src/lib_jit.c
-index 1b74d957..521b4038 100644
+index 1b74d95..b38781a 100644
 --- a/src/lib_jit.c
 +++ b/src/lib_jit.c
-@@ -148,6 +148,25 @@ LJLIB_CF(jit_attach)
+@@ -148,6 +148,51 @@ LJLIB_CF(jit_attach)
    return 0;
  }
  
@@ -25,11 +25,37 @@ index 1b74d957..521b4038 100644
 +  return 11;
 +}
 +
++/* Successful foreground assemblies, publication and whole-cache flushes. */
++LJLIB_CF(jit_dovecompile)
++{
++  DoveStats *p = &G(L)->dove;
++  lua_pushnumber(L, (lua_Number)p->assembly);
++  lua_pushnumber(L, (lua_Number)p->publish);
++  lua_pushnumber(L, (lua_Number)p->flush_ticks);
++  lua_pushnumber(L, (lua_Number)p->release);
++  return 4;
++}
++
++/* Cumulative GC phase ticks and traversal counts, without per-object clocks. */
++LJLIB_CF(jit_dovegc)
++{
++  DoveStats *p = &G(L)->dove;
++  int i;
++  for (i = 0; i < 6; i++)
++    lua_pushnumber(L, (lua_Number)p->phases[i]);
++  lua_pushnumber(L, (lua_Number)p->remark);
++  lua_pushnumber(L, (lua_Number)p->userdata);
++  lua_pushnumber(L, (lua_Number)p->tables);
++  lua_pushnumber(L, (lua_Number)p->slots);
++  lua_pushnumber(L, (lua_Number)p->threads);
++  return 11;
++}
++
  LJLIB_PUSH(top-5) LJLIB_SET(os)
  LJLIB_PUSH(top-4) LJLIB_SET(arch)
  LJLIB_PUSH(top-3) LJLIB_SET(version_num)
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index d9581d20..919d894d 100644
+index d9581d2..a001bdd 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
 @@ -29,6 +29,31 @@
@@ -64,7 +90,57 @@ index d9581d20..919d894d 100644
  #define GCSTEPSIZE	1024u
  #define GCSWEEPMAX	40
  #define GCSWEEPCOST	10
-@@ -665,7 +690,14 @@ static size_t gc_onestep(lua_State *L)
+@@ -329,6 +354,10 @@ static size_t propagatemark(global_State *g)
+   setgcrefr(g->gc.gray, o->gch.gclist);  /* Remove from gray list. */
+   if (LJ_LIKELY(gct == ~LJ_TTAB)) {
+     GCtab *t = gco2tab(o);
++    if (g->dove.enabled) {
++      g->dove.tables++;
++      g->dove.slots += t->asize + (t->hmask ? t->hmask + 1 : 0);
++    }
+     if (gc_traverse_tab(g, t) > 0)
+       black2gray(o);  /* Keep weak tables gray. */
+     return sizeof(GCtab) + sizeof(TValue) * t->asize +
+@@ -347,6 +376,7 @@ static size_t propagatemark(global_State *g)
+     setgcrefr(th->gclist, g->gc.grayagain);
+     setgcref(g->gc.grayagain, o);
+     black2gray(o);  /* Threads are never black. */
++    if (g->dove.enabled) g->dove.threads++;
+     gc_traverse_thread(g, th);
+     return sizeof(lua_State) + sizeof(TValue) * th->stacksize;
+   } else {
+@@ -617,6 +647,7 @@ void lj_gc_freeall(global_State *g)
+ static void atomic(global_State *g, lua_State *L)
+ {
+   size_t udsize;
++  uint64_t start = 0;
+ 
+   gc_mark_uv(g);  /* Need to remark open upvalues (the thread may be dead). */
+   gc_propagate_gray(g);  /* Propagate any left-overs. */
+@@ -629,14 +660,22 @@ static void atomic(global_State *g, lua_State *L)
+   gc_mark_gcroot(g);  /* Mark GC roots (again). */
+   gc_propagate_gray(g);  /* Propagate all of the above. */
+ 
++  if (g->dove.enabled) start = lj_dove_ticks();
+   setgcrefr(g->gc.gray, g->gc.grayagain);  /* Empty the 2nd chance list. */
+   setgcrefnull(g->gc.grayagain);
+   gc_propagate_gray(g);  /* Propagate it. */
+ 
++  if (start) {
++    uint64_t now = lj_dove_ticks();
++    g->dove.remark += now - start;
++    start = now;
++  }
+   udsize = lj_gc_separateudata(g, 0);  /* Separate userdata to be finalized. */
+   gc_mark_mmudata(g);  /* Mark them. */
+   udsize += gc_propagate_gray(g);  /* And propagate the marks. */
+ 
++  if (start) g->dove.userdata += lj_dove_ticks() - start;
++
+   /* All marking done, clear weak tables. */
+   gc_clearweak(g, gcref(g->gc.weak));
+ 
+@@ -665,7 +704,14 @@ static size_t gc_onestep(lua_State *L)
    case GCSatomic:
      if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
        return LJ_MAX_MEM;
@@ -80,16 +156,30 @@ index d9581d20..919d894d 100644
      g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
      g->gc.sweepstr = 0;
      return 0;
-@@ -717,7 +749,7 @@ static size_t gc_onestep(lua_State *L)
+@@ -717,7 +763,7 @@ static size_t gc_onestep(lua_State *L)
  }
  
  /* Perform a limited amount of incremental GC steps. */
 -int LJ_FASTCALL lj_gc_step(lua_State *L)
-+static int gc_step_inner(lua_State *L)
++static int gc_step_inner(lua_State *L, uint64_t *stamp)
  {
    global_State *g = G(L);
    GCSize lim;
-@@ -748,6 +780,19 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+@@ -729,7 +775,13 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
+   if (g->gc.total > g->gc.threshold)
+     g->gc.debt += g->gc.total - g->gc.threshold;
+   do {
++    int state = g->gc.state;
+     lim -= (GCSize)gc_onestep(L);
++    if (stamp && state != g->gc.state) {
++      uint64_t now = lj_dove_ticks();
++      g->dove.phases[state] += now - *stamp;
++      *stamp = now;
++    }
+     if (g->gc.state == GCSpause) {
+       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
+       g->vmstate = ostate;
+@@ -748,6 +800,22 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
    }
  }
  
@@ -98,18 +188,21 @@ index d9581d20..919d894d 100644
 +  DoveStats *p = &G(L)->dove;
 +  if (p->enabled) {
 +    uint64_t start = lj_dove_ticks();
-+    int result = gc_step_inner(L);
-+    p->gc += lj_dove_ticks() - start;
++    uint64_t stamp = start;
++    int result = gc_step_inner(L, &stamp);
++    uint64_t now = lj_dove_ticks();
++    p->phases[G(L)->gc.state] += now - stamp;
++    p->gc += now - start;
 +    p->steps++;
 +    return result;
 +  }
-+  return gc_step_inner(L);
++  return gc_step_inner(L, NULL);
 +}
 +
  /* Ditto, but fix the stack top first. */
  void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
  {
-@@ -772,6 +817,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
+@@ -772,6 +840,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
  /* Perform a full GC cycle. */
  void lj_gc_fullgc(lua_State *L)
  {
@@ -117,7 +210,7 @@ index d9581d20..919d894d 100644
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
    setvmstate(g, GC);
-@@ -792,6 +838,10 @@ void lj_gc_fullgc(lua_State *L)
+@@ -792,6 +861,10 @@ void lj_gc_fullgc(lua_State *L)
    do { gc_onestep(L); } while (g->gc.state != GCSpause);
    g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
    g->vmstate = ostate;
@@ -128,7 +221,7 @@ index d9581d20..919d894d 100644
  }
  
  /* -- Write barriers ------------------------------------------------------ */
-@@ -868,6 +918,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
+@@ -868,6 +941,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
    lj_assertG((nsz == 0) == (p == NULL), "allocf API violation");
    lj_assertG(checkptrGC(p),
  	     "allocated memory address %p outside required range", p);
@@ -136,7 +229,7 @@ index d9581d20..919d894d 100644
    g->gc.total = (g->gc.total - osz) + nsz;
    return p;
  }
-@@ -881,6 +932,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
+@@ -881,6 +955,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
      lj_err_mem(L);
    lj_assertG(checkptrGC(o),
  	     "allocated memory address %p outside required range", o);
@@ -145,7 +238,7 @@ index d9581d20..919d894d 100644
    setgcrefr(o->gch.nextgc, g->gc.root);
    setgcref(g->gc.root, o);
 diff --git a/src/lj_gc.h b/src/lj_gc.h
-index b44095d3..a10fdced 100644
+index b44095d..a10fdce 100644
 --- a/src/lj_gc.h
 +++ b/src/lj_gc.h
 @@ -8,6 +8,9 @@
@@ -159,10 +252,10 @@ index b44095d3..a10fdced 100644
  enum {
    GCSpause, GCSpropagate, GCSatomic, GCSsweepstring, GCSsweep, GCSfinalize
 diff --git a/src/lj_obj.h b/src/lj_obj.h
-index 855727bf..f02e64b5 100644
+index 855727b..51cd823 100644
 --- a/src/lj_obj.h
 +++ b/src/lj_obj.h
-@@ -630,6 +630,13 @@ typedef struct StrInternState {
+@@ -630,6 +630,15 @@ typedef struct StrInternState {
    LJ_ALIGN(8) uint64_t seed;	/* Random string seed. */
  } StrInternState;
  
@@ -170,13 +263,15 @@ index 855727bf..f02e64b5 100644
 +typedef struct DoveStats {
 +  uint64_t gc, atomic_ticks, trace, allocated;
 +  uint64_t steps, atomics, compiled, aborted, flushed, full;
++  uint64_t assembly, publish, flush_ticks, release;
++  uint64_t phases[6], remark, userdata, tables, slots, threads;
 +  int enabled;
 +} DoveStats;
 +
  /* Global state, shared by all threads of a Lua universe. */
  typedef struct global_State {
    lua_Alloc allocf;	/* Memory allocator. */
-@@ -660,6 +667,7 @@ typedef struct global_State {
+@@ -660,6 +669,7 @@ typedef struct global_State {
    MRef ctype_state;	/* Pointer to C type state. */
    PRNGState prng;	/* Global PRNG state. */
    GCRef gcroot[GCROOT_MAX];  /* GC roots. */
@@ -185,18 +280,38 @@ index 855727bf..f02e64b5 100644
  
  #define mainthread(g)	(&gcref(g->mainthref)->th)
 diff --git a/src/lj_trace.c b/src/lj_trace.c
-index 3e2cd0b3..3f2b0a31 100644
+index 3e2cd0b..fcde3b4 100644
 --- a/src/lj_trace.c
 +++ b/src/lj_trace.c
-@@ -279,6 +279,7 @@ int lj_trace_flushall(lua_State *L)
+@@ -277,8 +277,10 @@ int lj_trace_flushall(lua_State *L)
+ {
+   jit_State *J = L2J(L);
    ptrdiff_t i;
++  uint64_t start = G(L)->dove.enabled ? lj_dove_ticks() : 0;
    if ((J2G(J)->hookmask & HOOK_GC))
      return 1;
 +  if (G(L)->dove.enabled) G(L)->dove.flushed++;
    for (i = (ptrdiff_t)J->sizetrace-1; i > 0; i--) {
      GCtrace *T = traceref(J, i);
      if (T) {
-@@ -550,6 +551,7 @@ static void trace_stop(jit_State *J)
+@@ -294,8 +296,15 @@ int lj_trace_flushall(lua_State *L)
+   /* Clear penalty cache. */
+   memset(J->penalty, 0, sizeof(J->penalty));
+   /* Free the whole machine code and invalidate all exit stub groups. */
+-  lj_mcode_free(J);
++  if (start) {
++    uint64_t release = lj_dove_ticks();
++    lj_mcode_free(J);
++    G(L)->dove.release += lj_dove_ticks() - release;
++  } else {
++    lj_mcode_free(J);
++  }
+   memset(J->exitstubgroup, 0, sizeof(J->exitstubgroup));
++  if (start) G(L)->dove.flush_ticks += lj_dove_ticks() - start;
+   lj_vmevent_send(L, TRACE,
+     setstrV(L, L->top++, lj_str_newlit(L, "flush"));
+   );
+@@ -550,6 +559,7 @@ static void trace_stop(jit_State *J)
    lj_mcode_commit(J, J->cur.mcode);
    J->postproc = LJ_POST_NONE;
    trace_save(J, T);
@@ -204,7 +319,28 @@ index 3e2cd0b3..3f2b0a31 100644
  
    L = J->L;
    lj_vmevent_send(L, TRACE,
-@@ -594,6 +596,7 @@ static int trace_abort(jit_State *J)
+@@ -559,6 +569,20 @@ static void trace_stop(jit_State *J)
+   );
+ }
+ 
++static void trace_assemble(jit_State *J)
++{
++  DoveStats *p = &J2G(J)->dove;
++  uint64_t start = p->enabled ? lj_dove_ticks() : 0;
++  lj_asm_trace(J, &J->cur);
++  if (start) {
++    uint64_t now = lj_dove_ticks();
++    p->assembly += now - start;
++    start = now;
++  }
++  trace_stop(J);
++  if (start) p->publish += lj_dove_ticks() - start;
++}
++
+ /* Start a new root trace for down-recursion. */
+ static int trace_downrec(jit_State *J)
+ {
+@@ -594,6 +618,7 @@ static int trace_abort(jit_State *J)
      J->state = LJ_TRACE_ASM;
      return 1;  /* Retry ASM with new MCode area. */
    }
@@ -212,7 +348,17 @@ index 3e2cd0b3..3f2b0a31 100644
    /* Penalize or blacklist starting bytecode instruction. */
    if (J->parent == 0 && !bc_isret(bc_op(J->cur.startins))) {
      if (J->exitno == 0) {
-@@ -763,12 +766,17 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+@@ -735,8 +760,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+ 
+     case LJ_TRACE_ASM:
+       setvmstate(J2G(J), ASM);
+-      lj_asm_trace(J, &J->cur);
+-      trace_stop(J);
++      trace_assemble(J);
+       setvmstate(J2G(J), INTERP);
+       J->state = LJ_TRACE_IDLE;
+       lj_dispatch_update(J2G(J));
+@@ -763,12 +787,17 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
  /* A bytecode instruction is about to be executed. Record it. */
  void lj_trace_ins(jit_State *J, const BCIns *pc)
  {
