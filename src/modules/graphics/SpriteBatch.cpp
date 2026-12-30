@@ -60,6 +60,27 @@ struct SpriteBatch::MultiTexture
 	std::vector<StrongRef<Texture>> owners;
 	bool customAttributes = false;
 
+	// Append-only batches can write their final slots along with the UVs.
+	// An edit can shift every later slot, so defer that rebuild to flush().
+	Texture *slots[MAX_SPRITE_TEXTURES];
+	int used = 0;
+	bool slotsValid = true;
+
+	int assignSlot(Texture *tex)
+	{
+		if (!slotsValid)
+			return 0;
+		for (int slot = 0; slot < used; slot++)
+		{
+			if (slots[slot] == tex)
+				return slot;
+		}
+		if (used == MAX_SPRITE_TEXTURES)
+			used = 0;
+		slots[used] = tex;
+		return used++;
+	}
+
 	void setTexture(int index, Texture *tex)
 	{
 		if (index >= (int) owners.size())
@@ -67,7 +88,10 @@ struct SpriteBatch::MultiTexture
 		if (index == (int) textures.size())
 			textures.push_back(tex);
 		else
+		{
 			textures[index] = tex;
+			slotsValid = false;
+		}
 		owners[index].set(tex);
 	}
 };
@@ -218,7 +242,7 @@ int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
 
 	multi->setTexture(index == -1 ? next : index, tex);
 
-	return addWithLayer(0, quad ? quad : tex->getQuad(), m, index);
+	return addWithLayer(multi->assignSlot(tex), quad ? quad : tex->getQuad(), m, index);
 }
 
 int SpriteBatch::addLayer(int layer, const Matrix4 &m, int index)
@@ -339,11 +363,13 @@ void SpriteBatch::addBuffer(const void *data, int count)
 		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
 		{
 			multi->textures.resize(next);
+			multi->slotsValid = false;
 			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
 		}
 
 		const auto &frame = multi->frames[cmd.frame - 1];
 		multi->textures.push_back(frame.texture);
+		float slot = (float) multi->assignSlot(frame.texture);
 		const Vector2 *positions = frame.quad->getVertexPositions();
 		const Vector2 *uv = frame.quad->getVertexTexCoords();
 
@@ -367,7 +393,7 @@ void SpriteBatch::addBuffer(const void *data, int count)
 		{
 			vertices[j].s = uv[j].x;
 			vertices[j].t = uv[j].y;
-			vertices[j].p = 0;
+			vertices[j].p = slot;
 			vertices[j].color = tint;
 		}
 	}
@@ -382,6 +408,8 @@ void SpriteBatch::clear()
 	{
 		multi->textures.clear();
 		multi->owners.clear();
+		multi->used = 0;
+		multi->slotsValid = true;
 		modified_sprites.invalidate();
 	}
 
@@ -391,21 +419,15 @@ void SpriteBatch::clear()
 
 void SpriteBatch::updateTextureSlots()
 {
-	Texture *slots[MAX_SPRITE_TEXTURES];
-	int used = 0;
+	if (multi->slotsValid)
+		return;
+
+	multi->used = 0;
+	multi->slotsValid = true;
 	auto vertices = (XYf_STPf_RGBAub *) vertex_data;
 	for (int i = 0; i < next; i++)
 	{
-		Texture *tex = multi->textures[i];
-		int slot = 0;
-		while (slot < used && slots[slot] != tex)
-			slot++;
-		if (slot == used)
-		{
-			if (used == MAX_SPRITE_TEXTURES)
-				slot = used = 0;
-			slots[used++] = tex;
-		}
+		int slot = multi->assignSlot(multi->textures[i]);
 
 		// Replacing one texture can change slots well beyond the edited sprite.
 		if (vertices[4*i].p != (float) slot)
