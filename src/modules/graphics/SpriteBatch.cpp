@@ -80,6 +80,38 @@ struct SpriteBatch::MultiTexture
 	std::vector<int> ranks;
 	double lag = 0;
 
+	// Between ticks only the Y keys change. Repair local crossings in place
+	// and limit shifts to a linear budget before falling back to merge sort.
+	bool interpolate()
+	{
+		const int count = (int) sorted.size();
+		int shifts = 0;
+		bool ordered = true;
+		auto keys = sorted.data();
+		for (int i = 0; i < count; ++i)
+		{
+			const auto &s = states[keys[i].slot];
+			keys[i].y = (float) (s.sortY - s.sortDY * lag);
+			if (i == 0 || !ordered || !(keys[i] < keys[i - 1]))
+				continue;
+
+			auto key = keys[i];
+			int j = i;
+			do
+			{
+				keys[j] = keys[j - 1];
+				ranks[keys[j].slot] = keys[j].prior = j;
+				--j;
+			} while (j > 0 && key < keys[j - 1]);
+			keys[j] = key;
+			ranks[key.slot] = keys[j].prior = j;
+			// Allow a short initial run to cross, then one shift per key.
+			shifts += i - j;
+			ordered = shifts <= i + 24;
+		}
+		return ordered;
+	}
+
 	// Reuse the previous permutation between ticks. Usually most of the
 	// runs are already ordered, especially when only a few objects move.
 	void sort(int first, int end)
@@ -577,18 +609,13 @@ void SpriteBatch::prepareSprites(double lag, data::ByteData *buffer, int count, 
 			if (m.scratch[i].slot >= 0)
 				m.sorted[out++] = m.scratch[i];
 	}
-	else
-	{
-		if (lag == m.lag)
-			return;
-		for (auto &key : m.sorted)
-		{
-			const auto &s = m.states[key.slot];
-			key.y = (float) (s.sortY - s.sortDY * lag);
-		}
-	}
+	else if (lag == m.lag)
+		return;
 
 	m.lag = lag;
+	if (count < 0 && m.interpolate())
+		return;
+
 	m.sort(0, (int) m.sorted.size());
 	for (int i = 0; i < (int) m.sorted.size(); i++)
 	{

@@ -366,6 +366,23 @@ local function checkInterpolated(textures)
 			assert(select(3, batch:getSpritePosition(slot)) == rank)
 		end
 	end
+
+	-- A full reversal exhausts the local repair budget. At the crossing
+	-- all Y keys tie and must retain the last order in either direction.
+	for i = 1, n do
+		local s = states[i-1]
+		s.z, s.sort_y, s.sort_dy, s.draw_order = 0, i, 2 * i, 0
+	end
+	batch:prepareSprites(0, data, n, true)
+	local reversed = false
+	for _, lag in ipairs({0, 0.5, 1, 0.5, 0}) do
+		batch:prepareSprites(lag)
+		if lag ~= 0.5 then reversed = lag == 1 end
+		for i = 1, n do
+			assert(select(3, batch:getSpritePosition(i)) == (reversed and i or n + 1 - i))
+		end
+	end
+
 	-- A shared submission can drop, add and reorder entries with equal keys.
 	for i = 1, n do
 		local s = states[i-1]
