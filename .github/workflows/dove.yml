@@ -52,7 +52,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - if: matrix.target == 'android'
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            managers=("$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager)
+            manager=${managers[0]}
+          fi
+          "$manager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
       - run: python build.py ${{ matrix.target }} -j 4 ${{ env.PLAYER_FLAG }}
       - if: matrix.target == 'android'
         run: |
