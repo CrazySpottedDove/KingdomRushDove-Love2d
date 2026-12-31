@@ -639,6 +639,25 @@ void Graphics::present(void *screenshotCallbackdata)
 	}
 #endif
 
+#ifdef LOVE_ANDROID
+	if (result == VK_SUBOPTIMAL_KHR)
+	{
+		// Android can report SUBOPTIMAL on every landscape frame when the
+		// compositor handles rotation. Rebuilding with the same extent cannot
+		// fix that. Query the surface since its size can lag the SDL resize.
+		VkSurfaceCapabilitiesKHR capabilities{};
+		VkResult status = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
+		if (status == VK_SUCCESS)
+		{
+			VkExtent2D extent = chooseSwapExtent(capabilities);
+			if (extent.width == swapChainExtent.width && extent.height == swapChainExtent.height)
+				result = VK_SUCCESS;
+		}
+		else if (status == VK_ERROR_SURFACE_LOST_KHR)
+			result = status;
+	}
+#endif
+
 	if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_SURFACE_LOST_KHR
 		|| swapChainRequestFlags != SWAP_CHAIN_REQUEST_KEEP)
 	{
