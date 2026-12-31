@@ -26,6 +26,7 @@
 // C++
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 // LOVE
 #include "common/math.h"
@@ -172,6 +173,12 @@ private:
 	void setBufferSize(int newsize);
 
 	StrongRef<Texture> texture;
+	struct Frame
+	{
+		StrongRef<Texture> texture;
+		StrongRef<Quad> quad;
+	};
+	std::vector<Frame> frames;
 	struct MultiTexture;
 	std::unique_ptr<MultiTexture> multi;
 

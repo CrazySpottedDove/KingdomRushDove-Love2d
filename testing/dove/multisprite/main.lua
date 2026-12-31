@@ -356,6 +356,18 @@ local function checkBuffer(textures, shader)
 	assert(not pcall(single.registerFrame, single, textures[1], quad))
 	assert(not pcall(single.addBuffer, single, data, 1))
 	assert(not pcall(single.drawBuffer, single, data, 1))
+	local ordinary = G.newSpriteBatch(textures[1], 1)
+	for i = 1, #textures do
+		assert(single:registerFrame(quad) == i)
+		local c = commands[i-1]
+		ordinary:setColor(c.r, c.g, c.b, c.a)
+		ordinary:add(quad, c.x, c.y, c.angle, c.sx, c.sy, c.ox, c.oy, c.kx, c.ky)
+	end
+	single:addBuffer(data, #textures)
+	single:clearFrames()
+	assert(not pcall(single.addBuffer, single, data, 1))
+	assert(single:getCount() == #textures)
+	assert(render(function() G.draw(ordinary) end) == render(function() G.draw(single) end))
 	batch:drawBuffer(data, 0)
 	batch:addBuffer(data, 1)
 	assert(not pcall(batch.drawBuffer, batch, data, 1))

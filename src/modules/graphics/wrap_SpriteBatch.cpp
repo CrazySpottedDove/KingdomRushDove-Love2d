@@ -93,8 +93,8 @@ static int w_SpriteBatch_addLayer_or_setLayer(lua_State *L, SpriteBatch *t, int 
 static int w_SpriteBatch_registerFrame(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
-	Texture *texture = luax_checktexture(L, 2);
-	Quad *quad = luax_checkquad(L, 3);
+	Texture *texture = t->isMultiTexture() ? luax_checktexture(L, 2) : t->getTexture();
+	Quad *quad = luax_checkquad(L, t->isMultiTexture() ? 3 : 2);
 	int id = 0;
 	luax_catchexcept(L, [&]() { id = t->registerFrame(texture, quad); });
 	lua_pushinteger(L, id);

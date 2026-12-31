@@ -47,11 +47,6 @@ love::Type SpriteBatch::type("SpriteBatch", &Drawable::type);
 
 struct SpriteBatch::MultiTexture
 {
-	struct Frame
-	{
-		StrongRef<Texture> texture;
-		StrongRef<Quad> quad;
-	};
 	struct Group
 	{
 		Texture *textures[MAX_SPRITE_TEXTURES] = {};
@@ -121,7 +116,6 @@ struct SpriteBatch::MultiTexture
 	}
 
 	std::vector<Group> groups;
-	std::vector<Frame> frames;
 	StrongRef<Shader> shader;
 	// Submitted frames already keep their textures alive. Only individual
 	// additions and edits need per-sprite owners until clearFrames().
@@ -387,21 +381,24 @@ int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index
 
 int SpriteBatch::registerFrame(Texture *tex, Quad *quad)
 {
-	if (!multi)
-		throw love::Exception("registerFrame requires a multi-texture SpriteBatch.");
-
-	checkSpriteTexture(tex);
-	if (multi->frames.size() >= INT_MAX)
+	if (multi)
+		checkSpriteTexture(tex);
+	else if (texture->getTextureType() != TEXTURE_2D || tex != texture.get())
+		throw love::Exception("Expected the SpriteBatch's 2D texture.");
+	if (frames.size() >= INT_MAX)
 		throw love::Exception("Too many registered SpriteBatch frames.");
 
-	multi->frames.push_back({tex, quad});
-	return (int) multi->frames.size();
+	frames.push_back({multi ? tex : nullptr, quad});
+	return (int) frames.size();
 }
 
 void SpriteBatch::clearFrames()
 {
 	if (!multi)
-		throw love::Exception("clearFrames requires a multi-texture SpriteBatch.");
+	{
+		frames.clear();
+		return;
+	}
 
 	// Sprites remain drawable after the frame registry is discarded.
 	multi->owners.resize(next);
@@ -410,7 +407,7 @@ void SpriteBatch::clearFrames()
 		if (!multi->owners[i])
 			multi->owners[i].set(multi->textures[i]);
 	}
-	multi->frames.clear();
+	frames.clear();
 	multi->states = nullptr;
 	multi->shared.set(nullptr);
 	multi->copy.clear();
@@ -426,7 +423,8 @@ static inline Colorf clampSpriteColor(const Colorf &c)
 	              std::min(std::max(c.a, 0.0f), 1.0f));
 }
 
-static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd, float slot)
+template <typename Vertex>
+static inline void writeSprite(Vertex *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd)
 {
 	const Vector2 *positions = quad->getVertexPositions();
 	const Vector2 *uv = quad->getVertexTexCoords();
@@ -451,17 +449,23 @@ static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const Spri
 	{
 		vertices[j].s = uv[j].x;
 		vertices[j].t = uv[j].y;
-		vertices[j].p = slot;
 		vertices[j].color = tint;
 	}
+}
+
+static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd, float slot)
+{
+	writeSprite(vertices, quad, cmd);
+	for (int j = 0; j < 4; j++)
+		vertices[j].p = slot;
 }
 
 void SpriteBatch::addBuffer(const void *data, int count)
 {
 	DOVE_RENDER_SCOPE(sprite);
 	static_assert(sizeof(SpriteCommand) == 56, "Unexpected sprite command layout.");
-	if (!multi)
-		throw love::Exception("addBuffer requires a multi-texture SpriteBatch.");
+	if (!multi && texture->getTextureType() != TEXTURE_2D)
+		throw love::Exception("addBuffer requires a 2D SpriteBatch.");
 
 	constexpr int limit = INT_MAX / (4 * sizeof(XYf_STPf_RGBAub));
 	if (count < 0 || count > limit - next)
@@ -473,27 +477,36 @@ void SpriteBatch::addBuffer(const void *data, int count)
 	if (end > size)
 	{
 		int capacity = std::max(end, size > limit / 2 ? limit : size * 2);
-		multi->textures.reserve(capacity);
+		if (multi)
+			multi->textures.reserve(capacity);
 		setBufferSize(capacity);
 	}
 
-	auto vertices = (XYf_STPf_RGBAub *) vertex_data + 4 * next;
 	const auto *bytes = (const uint8 *) data;
-	for (int i = 0; i < count; i++, vertices += 4)
+	for (int i = 0; i < count; i++)
 	{
 		SpriteCommand cmd;
 		memcpy(&cmd, bytes + i * sizeof(cmd), sizeof(cmd));
-		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
+		if (cmd.frame == 0 || cmd.frame > frames.size())
 		{
-			multi->textures.resize(next);
-			multi->slotsValid = false;
+			if (multi)
+			{
+				multi->textures.resize(next);
+				multi->slotsValid = false;
+			}
 			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
 		}
 
-		const auto &frame = multi->frames[cmd.frame - 1];
-		multi->textures.push_back(frame.texture);
-		float slot = (float) multi->assignSlot(frame.texture);
-		writeSprite(vertices, frame.quad, cmd, slot);
+		const auto &frame = frames[cmd.frame - 1];
+		int offset = 4 * (next + i);
+		if (multi)
+		{
+			multi->textures.push_back(frame.texture);
+			float slot = (float) multi->assignSlot(frame.texture);
+			writeSprite((XYf_STPf_RGBAub *) vertex_data + offset, frame.quad, cmd, slot);
+		}
+		else
+			writeSprite((XYf_STf_RGBAub *) vertex_data + offset, frame.quad, cmd);
 	}
 
 	modified_sprites.encapsulate(next, count);
@@ -525,7 +538,7 @@ void SpriteBatch::prepareSprites(double lag, data::ByteData *buffer, int count, 
 		for (int i = 0; i < count; i++)
 		{
 			const auto &s = input[i];
-			if (s.frame > m.frames.size())
+			if (s.frame > frames.size())
 				throw love::Exception("Invalid SpriteBatch frame ID at state %d.", i + 1);
 			int prior = s.previous && s.previous <= m.ranks.size() ? m.ranks[s.previous - 1] : INT_MAX;
 			int dest = prior < previous && m.scratch[prior].slot < 0 ? prior : end++;
@@ -615,7 +628,7 @@ void SpriteBatch::drawBuffer(const void *data, int count)
 	drawCommands(count, [&](int i, SpriteCommand &cmd)
 	{
 		memcpy(&cmd, (const uint8 *) data + i * sizeof(cmd), sizeof(cmd));
-		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
+		if (cmd.frame == 0 || cmd.frame > frames.size())
 			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
 		return true;
 	});
@@ -661,7 +674,7 @@ void SpriteBatch::drawCommands(int count, const ReadCommand &read)
 		SpriteCommand cmd;
 		if (!read(i, cmd))
 			continue;
-		const auto &frame = multi->frames[cmd.frame - 1];
+		const auto &frame = frames[cmd.frame - 1];
 		Texture *tex = frame.texture;
 		int slot = 0;
 		while (slot < used && group->textures[slot] != tex)
