@@ -1,8 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+mkdir -p build
+exec 9>build/windows.lock
+flock 9
+
 if [[ ! -f dependencies/megasource/CMakeLists.txt || ! -f dependencies/LuaJIT/src/lj_obj.h ]]; then
     python3 build.py setup
+fi
+
+sources=(src extra dependencies/megasource dependencies/LuaJIT)
+inputs=(build.py CMakeLists.txt license.txt readme.md changes.txt "${sources[@]}" dependencies/luajit-*.patch)
+relver=$(git -C dependencies/LuaJIT log -1 --format=%ct)
+devcmd=$(git config --local --get dove.vsDevCmd || true)
+if [[ ${2:-} == --release ]]; then
+    stamp=build/windows-release.inputs
+    archive=dist/release/windows.zip
+    fingerprint=$({
+        find "${inputs[@]}" Makefile "$0" -name .git -prune -o \( -type f -o -type l \) -printf '%p %s %T@ %C@\0' | LC_ALL=C sort -z
+        printf '%s\n' "$relver" "$devcmd"
+    } | sha256sum)
+    if [[ -f "$stamp" && -f "$archive" && "$(<"$stamp")" == "$fingerprint $(sha256sum "$archive")" ]]; then
+        echo "Windows Release is up to date."
+        exit 0
+    fi
 fi
 
 # MSVC and the LuaJIT batch build need a drive-letter working directory.
@@ -13,11 +34,25 @@ if [[ -z "$cache" || ! -d "$cache" ]]; then
     git config --local dove.windowsBuildDir "$cache"
 fi
 
-devcmd=$(git config --local --get dove.vsDevCmd || true)
 echo "Windows build directory: $cache"
-tar --exclude=.git -cf - build.py CMakeLists.txt src extra license.txt readme.md changes.txt dependencies/megasource dependencies/LuaJIT dependencies/luajit-*.patch |
+# Remove stale files from the source mirror, including after an interrupted copy.
+find "${inputs[@]}" -name .git -prune -o \( -type f -o -type l \) -print0 |
+    (cd "$cache" && python.exe -c '
+from pathlib import Path
+import sys
+active = set(sys.stdin.buffer.read().decode("utf-8").split("\0"))
+active.add("dependencies/LuaJIT/.relver")
+for root in map(Path, sys.argv[1:]):
+    for path in root.rglob("*"):
+        if path.as_posix() not in active and ".git" not in path.parts and path.is_file():
+            path.unlink()
+for path in Path("dependencies").glob("luajit-*.patch"):
+    if path.as_posix() not in active:
+        path.unlink()
+' "${sources[@]}")
+tar --exclude=.git -cf - "${inputs[@]}" |
     (cd "$cache" && tar.exe -xf -)
-git -C dependencies/LuaJIT log -1 --format=%ct > "$cache/dependencies/LuaJIT/.relver"
+printf '%s\n' "$relver" > "$cache/dependencies/LuaJIT/.relver"
 
 (
     cd "$cache"
@@ -35,7 +70,8 @@ elif [[ ${2:-} == --release ]]; then
     mkdir -p dist/release
     cp "$cache/dist/release/windows.zip" dist/release/
     rm -f dist/release/windows/lua51.dll
-    python3 -m zipfile -e dist/release/windows.zip dist/release/windows
+    python3 -m zipfile -e "$archive" dist/release/windows
+    printf '%s %s\n' "$fingerprint" "$(sha256sum "$archive")" > "$stamp"
 else
     mkdir -p dist/windows
     rm -f dist/windows/lua51.dll

@@ -26,8 +26,8 @@ if type(jit) ~= "table" or not jit.status() then
 	return
 end
 
--- Double the defaults.
-jit.opt.start("maxtrace=2000", "maxrecord=8000")
+-- Give rarely taken branches more time before compiling a side trace.
+jit.opt.start("maxtrace=2000", "maxrecord=8000", "hotexit=80")
 
 -- Somewhat arbitrary value.
 jit.opt.start("maxmcode=16384")

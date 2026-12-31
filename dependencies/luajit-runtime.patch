@@ -1,5 +1,5 @@
 diff --git a/src/lib_table.c b/src/lib_table.c
-index d159360..eecf385 100644
+index d159360..6c989ce 100644
 --- a/src/lib_table.c
 +++ b/src/lib_table.c
 @@ -16,6 +16,9 @@
@@ -12,7 +12,7 @@ index d159360..eecf385 100644
  #include "lj_buf.h"
  #include "lj_tab.h"
  #include "lj_ff.h"
-@@ -54,6 +57,109 @@ LJLIB_LUA(table_getn) /*
+@@ -54,6 +57,171 @@ LJLIB_LUA(table_getn) /*
    end
  */
  
@@ -113,6 +113,68 @@ index d159360..eecf385 100644
 +  }
 +}
 +
++LJLIB_CF(table_clone)
++{
++  GCtab *dst = lj_tab_clone(L, lj_lib_checktab(L, 1));
++  settabV(L, L->base, dst);
++  L->top = L->base+1;
++  lj_gc_check(L);
++  return 1;
++}
++
++static MSize table_entries(GCtab *t)
++{
++  MSize i, count = 0;
++  TValue *a = tvref(t->array);
++  Node *node = noderef(t->node);
++  for (i = 0; i < t->asize; i++)
++    count += !tvisnil(&a[i]);
++  for (i = 0; i <= t->hmask; i++)
++    count += !tvisnil(&node[i].val);
++  return count;
++}
++
++LJLIB_CF(table_nkeys)
++{
++  MSize count = table_entries(lj_lib_checktab(L, 1));
++  setintV(L->top-1, (int32_t)count);
++  return 1;
++}
++
++/* Follow lj_tab_next order. No callbacks or GC steps between the two passes. */
++static LJ_AINLINE int table_list(lua_State *L, int keys)
++{
++  GCtab *t = lj_lib_checktab(L, 1);
++  MSize i, n = 0, count = table_entries(t);
++  GCtab *dst = lj_tab_new(L, count ? count+1 : 0, 0);
++  TValue *a = tvref(t->array), *out = tvref(dst->array);
++  Node *node = noderef(t->node);
++  for (i = 0; i < t->asize; i++) {
++    if (!tvisnil(&a[i])) {
++      n++;
++      if (keys) setintV(&out[n], (int32_t)i);
++      else copyTV(L, &out[n], &a[i]);
++    }
++  }
++  for (i = 0; i <= t->hmask; i++)
++    if (!tvisnil(&node[i].val))
++      copyTV(L, &out[++n], keys ? &node[i].key : &node[i].val);
++  settabV(L, L->base, dst);
++  L->top = L->base+1;
++  lj_gc_check(L);
++  return 1;
++}
++
++LJLIB_CF(table_keys)
++{
++  return table_list(L, 1);
++}
++
++LJLIB_CF(table_collect)
++{
++  return table_list(L, 0);
++}
++
 +LJLIB_CF(table_deepclone)
 +{
 +  clone_value(L, lj_lib_checkany(L, 1), 1);
@@ -122,7 +184,7 @@ index d159360..eecf385 100644
  LJLIB_CF(table_maxn)
  {
    GCtab *t = lj_lib_checktab(L, 1);
-@@ -313,6 +419,67 @@ static int luaopen_table_clear(lua_State *L)
+@@ -313,6 +481,67 @@ static int luaopen_table_clear(lua_State *L)
  
  #include "lj_libdef.h"
  
@@ -190,7 +252,7 @@ index d159360..eecf385 100644
  LUALIB_API int luaopen_table(lua_State *L)
  {
    LJ_LIB_REG(L, LUA_TABLIBNAME, table);
-@@ -320,6 +487,7 @@ LUALIB_API int luaopen_table(lua_State *L)
+@@ -320,6 +549,7 @@ LUALIB_API int luaopen_table(lua_State *L)
    lua_getglobal(L, "unpack");
    lua_setfield(L, -2, "unpack");
  #endif

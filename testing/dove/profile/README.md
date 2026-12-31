@@ -1,6 +1,12 @@
 # 战斗主线程 CPU 基线
 
-Windows 启动器、引擎和地图首帧的计时方法见[启动分析](startup.md)。
+| 要查的内容 | 测试记录 |
+| --- | --- |
+| Android 与 Windows 的 Vulkan 呈现和提交 | [无眠林冢第 15 波](android-vulkan.md) |
+| Windows 启动器、引擎和地图首帧 | [启动分析](startup.md) |
+| 精灵排序、插值、界面和飘字 | [引擎优化记录](engine-iteration.md) |
+| 协程、trace 和编译 | [LuaJIT](luajit.md) |
+| GC、表克隆和模板扫描 | [实体库和回收](scope.md) |
 
 本页保留第 12 关的历史数据。第一关 100 倍出怪的 Windows 对照和内存实验见[逐帧测试](wave.md)。
 
@@ -89,14 +95,12 @@ Linux 在上述 WSL2 环境下用 OpenGL 跑初代第 12 关、1920×1080、12 �
 ```sh
 make linux
 python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2
-python3 testing/dove/profile/run.py ~/KingdomRushDove --batches
-python3 testing/dove/profile/run.py ~/KingdomRushDove --multi --case dense
 make linux RELEASE=1
 python3 testing/dove/profile/run.py ~/KingdomRushDove --release --case dense --repeat 2
 ```
 
 `--release` 运行 `dist/release/linux/bin/love`。测量耗时用玩家版，定位函数时可使用开发版或 `build/release/linux/` 下保留符号的同一次构建。比较两种构建时使用相同的游戏提交、场景、分辨率和驱动，并交替运行多轮。
 
-可用 `--case dense` 只测单组。程序复制游戏运行文件，并隔离存档和配置。加载、建塔、推进至目标波次后切换到 director，按 1/144 秒固定步长走实际更新和绘制路径，预热 216 帧，去掉限帧等待。测试模式关闭声音输出，不自动加载外部插件。默认模式保留游戏绘制循环。`--batches` 只统计旧路径的分批原因，不能用于计时。`--multi` 在临时副本中启用多纹理接口，保留每批 90 个精灵的限制和 Shader 切换边界。两个选项互斥。游戏渲染循环发生变化时，先检查 `run.py` 中的 `enable_multi` 是否仍适用。
+可用 `--case dense` 只测单组。程序复制游戏运行文件，并隔离存档和配置。加载、建塔、推进至目标波次后切换到 director，按 1/144 秒固定步长走实际更新和绘制路径，预热 216 帧，去掉限帧等待。测试模式关闭声音输出，不自动加载外部插件。当前游戏已集成多纹理批处理。使用日志中的 `KRD drawcalls` 查看绘制调用和自动合批计数。
 
 原始数据在 `build/profile/run-*/`，含启动日志、逐帧边界和 CPU 模式的 perf.data 文件。按单调时钟截取测量区间，限定主线程，按每帧的 update、draw、present 边界归类。日志中 `KRD scene` 依次记录代、关卡、模拟时间、波次、塔数、敌人数、实体数和错误数。耗时行依次为平均值、中位数和 P95。

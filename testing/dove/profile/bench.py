@@ -113,7 +113,6 @@ def measure(game, version, engine, output, options, args):
                KRD_MEMORY=str(args.memory), KRD_MULTIPLIER=str(args.multiplier), ALSOFT_DRIVERS="null",
                SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0", SDL_WINDOW_ACTIVATE_WHEN_RAISED="0", SDL_FORCE_RAISEWINDOW="0",
                XDG_DATA_HOME=str(game.parent / key), XDG_CONFIG_HOME=str(game.parent / key))
-    env.pop("KRD_BATCH_PROFILE", None)
     env["KRD_EVENTS"] = str(int(args.events))
     if args.lazy_towers:
         env["KRD_PRELOAD"] = "," + ",".join(args.preload) + ","
@@ -123,7 +122,7 @@ def measure(game, version, engine, output, options, args):
         env.setdefault("SDL_VIDEODRIVER", "offscreen")
     try:
         with output.with_suffix(".console").open("wb") as console:
-            subprocess.run([engine, ".", "-test", "--renderers", args.renderer], env=env, cwd=game,
+            subprocess.run([engine, ".", "-test", "-fps", "144", "--renderers", args.renderer], env=env, cwd=game,
                            stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
                            timeout=240, check=True, **options)
     finally:

@@ -93,5 +93,18 @@ private:
 
 }; // HashFunction
 
+class SHA256Stream
+{
+public:
+	SHA256Stream();
+	void update(const void *input, size_t length);
+	void finish(HashFunction::Value &output);
+
+private:
+	uint32 state[8];
+	uint32 block[16];
+	uint64 bytes = 0;
+};
+
 } // data
 } // love

@@ -909,6 +909,34 @@ const char *getArg0()
 	return (const char *) &androidInit;
 }
 
+std::vector<float> getSupportedRefreshRates()
+{
+	std::vector<float> rates;
+	JNIEnv *env = (JNIEnv*) SDL_GetAndroidJNIEnv();
+	if (!env)
+		return rates;
+
+	jobject activity = (jobject) SDL_GetAndroidActivity();
+	if (!activity)
+		return rates;
+
+	jclass clazz = env->GetObjectClass(activity);
+	jmethodID method = env->GetMethodID(clazz, "getSupportedRefreshRates", "()[F");
+	auto values = (jfloatArray) env->CallObjectMethod(activity, method);
+	if (values)
+	{
+		jsize count = env->GetArrayLength(values);
+		rates.resize(count);
+		if (count > 0)
+			env->GetFloatArrayRegion(values, 0, count, rates.data());
+		env->DeleteLocalRef(values);
+	}
+
+	env->DeleteLocalRef(clazz);
+	env->DeleteLocalRef(activity);
+	return rates;
+}
+
 void setTargetFrameRate(float fps)
 {
 	JNIEnv *env = (JNIEnv*) SDL_GetAndroidJNIEnv();

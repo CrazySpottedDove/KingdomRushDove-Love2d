@@ -8,10 +8,6 @@
 /configure-modules-pre.ac
 /configure.ac
 
-/extra/reshax/Release/
-/extra/reshax/Debug/
-/extra/reshax/resources.h
-/extra/reshax/resources.cpp
 *.obj
 *.o
 *.dirstamp

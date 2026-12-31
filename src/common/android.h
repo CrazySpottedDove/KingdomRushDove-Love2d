@@ -25,6 +25,7 @@
 
 #ifdef LOVE_ANDROID
 
+#include <vector>
 #include <string>
 
 namespace love
@@ -112,6 +113,9 @@ void *getIOFromContentProtocol(const char *path);
  * @return Pointer to PHYSFS_AndroidInit structure, casted to pointer of char.
  */
 const char *getArg0();
+
+// Refresh rates available at the activity display's current resolution.
+std::vector<float> getSupportedRefreshRates();
 
 /**
  * Hints the system about the application's desired target frame rate.

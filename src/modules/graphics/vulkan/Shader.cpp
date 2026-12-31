@@ -20,6 +20,7 @@
 
 #include "graphics/vertex.h"
 #include "../RenderProfile.h"
+#include "modules/love/love.h"
 #include "Shader.h"
 #include "Graphics.h"
 #include "common/Range.h"
@@ -589,8 +590,36 @@ void Shader::buildLocalUniforms(spirv_cross::Compiler &comp, const spirv_cross::
 	}
 }
 
+static void setVulkanEnvironment(glslang::TShader &shader, EShLanguage stage, bool spirv14)
+{
+	using namespace glslang;
+	shader.setEnvInput(EShSourceGlsl, stage, EShClientVulkan, 450);
+	shader.setEnvClient(EShClientVulkan, EShTargetVulkan_1_2);
+	shader.setEnvTarget(EshTargetSpv, spirv14 ? EShTargetSpv_1_4 : EShTargetSpv_1_0);
+	shader.setEnvInputVulkanRulesRelaxed();
+}
+
+#ifdef LOVE_WINDOWS
+void Shader::warmupCompiler(bool spirv14)
+{
+	// glslang builds distinct process-wide symbol tables for validation and Vulkan.
+	love_startupMark("vk.warmup.begin");
+	const char *source = "#version 330 core\nvoid main() {}";
+	for (bool vulkan : {false, true})
+	{
+		glslang::TShader shader(EShLangVertex);
+		if (vulkan)
+			setVulkanEnvironment(shader, EShLangVertex, spirv14);
+		shader.setStrings(&source, 1);
+		shader.parse(GetResources(), 330, ECoreProfile, false, true, EShMsgSuppressWarnings);
+	}
+	love_startupMark("vk.warmup.end");
+}
+#endif
+
 void Shader::compileShaders()
 {
+	love_startupMark("vk.compile.begin");
 	using namespace glslang;
 	using namespace spirv_cross;
 
@@ -617,15 +646,9 @@ void Shader::compileShaders()
 		auto glslangShaderStage = getGlslShaderType(stage);
 		auto tshader = std::make_unique<TShader>(glslangShaderStage);
 
-		tshader->setEnvInput(EShSourceGlsl, glslangShaderStage, EShClientVulkan, 450);
-		tshader->setEnvClient(EShClientVulkan, EShTargetVulkan_1_2);
-		if (enabledExtensions.spirv14)
-			tshader->setEnvTarget(EshTargetSpv, EShTargetSpv_1_4);
-		else
-			tshader->setEnvTarget(EshTargetSpv, EShTargetSpv_1_0);
+		setVulkanEnvironment(*tshader, glslangShaderStage, enabledExtensions.spirv14);
 		tshader->setAutoMapLocations(true);
 		tshader->setAutoMapBindings(true);
-		tshader->setEnvInputVulkanRulesRelaxed();
 		tshader->setGlobalUniformBinding(0);
 		tshader->setGlobalUniformSet(0);
 
@@ -655,6 +678,7 @@ void Shader::compileShaders()
 		glslangShaders.push_back(std::move(tshader));
 	}
 
+	love_startupMark("vk.compile.parsed");
 	if (!program->link((EShMessages)(glslangOpts | EShMsgLinkTimeOptimization)))
 		throw love::Exception("link failed! %s\n", program->getInfoLog());
 

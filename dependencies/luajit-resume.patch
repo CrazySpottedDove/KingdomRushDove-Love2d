@@ -1,0 +1,159 @@
+diff --git a/src/lj_dispatch.h b/src/lj_dispatch.h
+--- a/src/lj_dispatch.h
++++ b/src/lj_dispatch.h
+@@ -79,7 +79,7 @@
+ #define HOTCOUNT_CALL		1
+ 
+ /* This solves a circular dependency problem -- bump as needed. Sigh. */
+-#define GG_NUM_ASMFF	57
++#define GG_NUM_ASMFF	58
+ 
+ #define GG_LEN_DDISP	(BC__MAX + GG_NUM_ASMFF)
+ #define GG_LEN_SDISP	BC_FUNCF
+diff --git a/src/lib_base.c b/src/lib_base.c
+--- a/src/lib_base.c
++++ b/src/lib_base.c
+@@ -620,7 +620,11 @@
+       (co->status == LUA_OK && co->top == co->base)) {
+     ErrMsg em = co->cframe ? LJ_ERR_CORUN : LJ_ERR_CODEAD;
+     if (wrap) lj_err_caller(L, em);
+-    setboolV(L->base-1-LJ_FR2, 0);
++    if (curr_func(L)->c.ffid == FF_coroutine_resumeWithStatus) {
++      copyTV(L, L->base-1-LJ_FR2, lj_lib_upvalue(L, 3));
++    } else {
++      setboolV(L->base-1-LJ_FR2, 0);
++    }
+     setstrV(L, L->base-LJ_FR2, lj_err_str(L, em));
+     return FFH_RES(2);
+   }
+@@ -637,6 +641,12 @@
+     lj_err_arg(L, 1, LJ_ERR_NOCORO);
+   return ffh_resume(L, threadV(L->base), 0);
+ }
++
++/* Share resume's fallback and cache the three status strings. */
++LJLIB_PUSH("suspended")
++LJLIB_PUSH("dead")
++LJLIB_PUSH("error")
++LJLIB_ASM_(coroutine_resumeWithStatus)
+ 
+ LJLIB_NOREG LJLIB_ASM(coroutine_wrap_aux)
+ {
+@@ -677,7 +687,8 @@
+ /* Fix the PC of wrap_aux. Really ugly workaround. */
+ static void setpc_wrap_aux(lua_State *L, GCfunc *fn)
+ {
+-  setmref(fn->c.pc, &L2GG(L)->bcff[lj_lib_init_coroutine[1]+2]);
++  int offset = FF_coroutine_wrap_aux - FF_coroutine_yield;
++  setmref(fn->c.pc, &L2GG(L)->bcff[lj_lib_init_coroutine[1]+offset]);
+ }
+ 
+ /* ------------------------------------------------------------------------ */
+diff --git a/src/vm_x64.dasc b/src/vm_x64.dasc
+--- a/src/vm_x64.dasc
++++ b/src/vm_x64.dasc
+@@ -1520,7 +1520,11 @@
+   |
+   |.macro coroutine_resume_wrap, resume
+   |.if resume
++  |.if resume == 2
++  |.ffunc_1 coroutine_resumeWithStatus
++  |.else
+   |.ffunc_1 coroutine_resume
++  |.endif
+   |  mov L:RB, [BASE]
+   |  cleartp L:RB
+   |.else
+@@ -1611,7 +1615,16 @@
+   |6:
+   |.if resume
+   |  lea RDd, [PCd+2]			// nresults+1 = 1 + true + results.
++  |.if resume == 2
++  |  mov L:RA, TMP1
++  |  mov CFUNC:RB, [BASE-16]
++  |  cleartp CFUNC:RB
++  |  mov ITYPE, CFUNC:RB->upvalue[0]
++  |  cmp byte L:RA->status, LUA_YIELD
++  |  cmovne ITYPE, CFUNC:RB->upvalue[1]
++  |.else
+   |  mov_true ITYPE			// Prepend true to results.
++  |.endif
+   |  mov [BASE-8], ITYPE
+   |.else
+   |  lea RDd, [PCd+1]			// nresults+1 = 1 + results.
+@@ -1630,7 +1643,13 @@
+   |
+   |8:  // Coroutine returned with error (at co->top-1).
+   |.if resume
++  |.if resume == 2
++  |  mov CFUNC:RB, [BASE-16]
++  |  cleartp CFUNC:RB
++  |  mov ITYPE, CFUNC:RB->upvalue[2]
++  |.else
+   |  mov_false ITYPE			// Prepend false to results.
++  |.endif
+   |  mov [BASE-8], ITYPE
+   |  mov RA, L:PC->top
+   |  sub RA, 8
+@@ -1660,6 +1679,7 @@
+   |
+   |  coroutine_resume_wrap 1		// coroutine.resume
+   |  coroutine_resume_wrap 0		// coroutine.wrap
++  |  coroutine_resume_wrap 2		// coroutine.resumeWithStatus
+   |
+   |.ffunc coroutine_yield
+   |  mov L:RB, SAVE_L
+diff --git a/src/vm_arm64.dasc b/src/vm_arm64.dasc
+--- a/src/vm_arm64.dasc
++++ b/src/vm_arm64.dasc
+@@ -1281,7 +1281,11 @@
+   |
+   |.macro coroutine_resume_wrap, resume
+   |.if resume
++  |.if resume == 2
++  |.ffunc_1 coroutine_resumeWithStatus
++  |.else
+   |.ffunc_1 coroutine_resume
++  |.endif
+   |  checktp CARG1, LJ_TTHREAD, ->fff_fallback
+   |.else
+   |.ffunc coroutine_wrap_aux
+@@ -1350,7 +1354,16 @@
+   |  bne <5
+   |6:
+   |.if resume
++  |.if resume == 2
++  |  ldr CFUNC:CARG3, [BASE, FRAME_FUNC]
++  |  ldrb TMP0w, L:RA->status
++  |  and CFUNC:CARG3, CARG3, #LJ_GCVMASK
++  |  ldp TMP1, CARG2, CFUNC:CARG3->upvalue[0]
++  |  cmp TMP0w, #LUA_YIELD
++  |  csel TMP1, TMP1, CARG2, eq
++  |.else
+   |  mov_true TMP1
++  |.endif
+   |   add RC, RC, #16
+   |7:
+   |  str TMP1, [BASE, #-8]		// Prepend true/false to results.
+@@ -1368,7 +1381,13 @@
+   |8:  // Coroutine returned with error (at co->top-1).
+   |.if resume
+   |  ldr TMP0, [CARG4, #-8]!
++  |.if resume == 2
++  |  ldr CFUNC:CARG3, [BASE, FRAME_FUNC]
++  |  and CFUNC:CARG3, CARG3, #LJ_GCVMASK
++  |  ldr TMP1, CFUNC:CARG3->upvalue[2]
++  |.else
+   |   mov_false TMP1
++  |.endif
+   |    mov RC, #(2+1)*8
+   |  str CARG4, L:RA->top		// Remove error from coroutine stack.
+   |  str TMP0, [BASE]			// Copy error message.
+@@ -1390,6 +1409,7 @@
+   |
+   |  coroutine_resume_wrap 1		// coroutine.resume
+   |  coroutine_resume_wrap 0		// coroutine.wrap
++  |  coroutine_resume_wrap 2		// coroutine.resumeWithStatus
+   |
+   |.ffunc coroutine_yield
+   |  ldr TMP0, L->cframe

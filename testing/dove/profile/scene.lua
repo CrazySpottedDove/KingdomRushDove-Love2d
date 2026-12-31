@@ -118,11 +118,19 @@ end
 local function traceEvents()
 	local sound = require("sound_db")
 	local update, play = sound.update, sound._play
-	local requests = {}
+	local requests, starts = {}, {}
 	local audio = 0
 	function sound:_play(request, sources)
-		requests[request.id] = (requests[request.id] or 0) + 1
-		return play(self, request, sources)
+		local id = request.id
+		requests[id] = (requests[id] or 0) + 1
+		local group = self.active_sources[request.options.source_group]
+		local previous = group and group[#group]
+		local result = play(self, request, sources)
+		local current = group and group[#group]
+		if current and current ~= previous and current.id == id then
+			starts[id] = (starts[id] or 0) + 1
+		end
+		return result
 	end
 	function sound:update(dt)
 		local start = now()
@@ -141,7 +149,8 @@ local function traceEvents()
 		if i > 0 then
 			report("audio_ms", i, audio * 1000)
 			for id, n in pairs(requests) do
-				report("plays", i, id, n)
+				report("attempts", i, id, n)
+				report("plays", i, id, starts[id] or 0)
 				if n > 1 then
 					local group = sound.sounds[id].source_group
 					for _, item in ipairs(sound.active_sources[group]) do
@@ -153,7 +162,7 @@ local function traceEvents()
 			if #store.pending_removals > 0 then traceQueue(i, "remove", store.pending_removals) end
 		end
 		audio = 0
-		for id in pairs(requests) do requests[id] = nil end
+		for id in pairs(requests) do requests[id], starts[id] = nil, nil end
 	end
 end
 
@@ -216,13 +225,13 @@ function love.run()
 	if wave then settings.enemy_count_multiplier = assert(tonumber(os.getenv("KRD_MULTIPLIER"))) end
 	local function openLevel()
 		commands.open_level(h, { gen_id = "kr1", level_idx = wave and 1 or 12, mode = 1, difficulty = 1 })
-		assert(commands.run_until(h, { condition = "game_start", load_timeout_ms = 90000 }).met)
+		assert(commands.run_until(h, { condition = "scene_ready", name = "game", load_timeout_ms = 90000 }).met)
 	end
 	openLevel()
 	memory("ready")
 	commands.autoplay_start(h, { lives = wave and 99999 or 20, auto_click = false, force_boss = false, send_next_wave = false })
-	local dt = 1 / 144
-	assert(math.abs(TICK_LENGTH - dt) < 1e-8)
+	assert(DRAW_FPS == 144)
+	local dt = 1 / DRAW_FPS
 	commands.force_next_wave(h)
 	h:tick(12 + math.floor((wave and 12 or 7) / TICK_LENGTH))
 	assert(h:snapshot().game.wave == 1)
@@ -309,10 +318,7 @@ function love.run()
 			frame(i)
 		end
 		memory("warm")
-		local before = snapshot()
-		if os.getenv("KRD_BATCH_PROFILE") == "1" then
-			_G.krdBatchCounts = { shader = 0, atlas = 0, capacity = 0, total = 0, sprites = 0 }
-		end
+		local before = snapshot() + game.store.to
 		local stop = wave and os.getenv("KRD_SAMPLE") == "1" and sample()
 		local start, startCPU = now(), cpu()
 		for i = 1, count do
@@ -321,12 +327,7 @@ function love.run()
 		local finish, elapsed = now(), cpu() - startCPU
 		if stop then stop() end
 		report("range", string.format("%.9f %.9f", start, finish), count, elapsed * 1000 / count)
-		assert(math.abs(snapshot() - before - count * dt) < dt)
-		if _G.krdBatchCounts then
-			for key, value in pairs(krdBatchCounts) do
-				report("batch", key, value / count)
-			end
-		end
+		assert(math.abs(snapshot() + game.store.to - before - count * dt) < 1e-7)
 		memory("end")
 		if wave then
 			local file = assert(io.open("frames.csv", "w"))

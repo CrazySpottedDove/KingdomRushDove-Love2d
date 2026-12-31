@@ -323,12 +323,37 @@ public:
 		else
 			memcpy(intermediate, initial256, sizeof(intermediate));
 
+		compress(intermediate, padded, paddedLength/4);
+		delete[] padded;
+
+		int hashlength = 32;
+		if (function == FUNCTION_SHA224)
+			hashlength = 28;
+
+		for (int i = 0; i < hashlength; i += 4)
+		{
+			output.data[i+0] = (intermediate[i/4] >> 24) & 0xFF;
+			output.data[i+1] = (intermediate[i/4] >> 16) & 0xFF;
+			output.data[i+2] = (intermediate[i/4] >>  8) & 0xFF;
+			output.data[i+3] = (intermediate[i/4] >>  0) & 0xFF;
+		}
+
+		output.size = hashlength;
+	}
+
+	static void start(uint32 *state)
+	{
+		memcpy(state, initial256, sizeof(initial256));
+	}
+
+	static void compress(uint32 *intermediate, const uint32 *padded, uint64 count)
+	{
 		// Allocate our extended words
 		uint32 words[64];
 
-		for (uint64 i = 0; i < paddedLength/4; i += 16)
+		for (uint64 i = 0; i < count; i += 16)
 		{
-			uint32 *chunk = &padded[i];
+			const uint32 *chunk = &padded[i];
 			for (int j = 0; j < 16; j++)
 			{
 				char *c = (char*) &words[j];
@@ -380,22 +405,6 @@ public:
 			intermediate[6] += G;
 			intermediate[7] += H;
 		}
-
-		delete[] padded;
-
-		int hashlength = 32;
-		if (function == FUNCTION_SHA224)
-			hashlength = 28;
-
-		for (int i = 0; i < hashlength; i += 4)
-		{
-			output.data[i+0] = (intermediate[i/4] >> 24) & 0xFF;
-			output.data[i+1] = (intermediate[i/4] >> 16) & 0xFF;
-			output.data[i+2] = (intermediate[i/4] >>  8) & 0xFF;
-			output.data[i+3] = (intermediate[i/4] >>  0) & 0xFF;
-		}
-
-		output.size = hashlength;
 	}
 } sha256;
 
@@ -587,6 +596,39 @@ const uint64 SHA512::constants[80] = {
 };
 
 } // impl
+}
+
+SHA256Stream::SHA256Stream()
+{
+	impl::SHA256::start(state);
+}
+
+void SHA256Stream::update(const void *input, size_t length)
+{
+	auto data = static_cast<const uint8 *>(input);
+	while (length > 0)
+	{
+		size_t offset = bytes % 64;
+		size_t n = length < 64 - offset ? length : 64 - offset;
+		memcpy((uint8 *) block + offset, data, n);
+		data += n;
+		bytes += n;
+		length -= n;
+		if (bytes % 64 == 0)
+			impl::SHA256::compress(state, block, 16);
+	}
+}
+
+void SHA256Stream::finish(HashFunction::Value &output)
+{
+	uint8 padding[72] = {0x80};
+	size_t n = 72 - (bytes + 8) % 64;
+	for (int i = 0; i < 8; i++)
+		padding[n - 1 - i] = (bytes * 8) >> (i * 8);
+	update(padding, n);
+	for (int i = 0; i < 32; i++)
+		output.data[i] = (char) (state[i / 4] >> (24 - (i % 4) * 8));
+	output.size = 32;
 }
 
 HashFunction *HashFunction::getHashFunction(Function function)

@@ -1,0 +1,143 @@
+diff --git a/src/lj_jit.h b/src/lj_jit.h
+--- a/src/lj_jit.h
++++ b/src/lj_jit.h
+@@ -246,6 +246,9 @@
+   LJ_TRLINK_STITCH		/* Trace stitching. */
+ } TraceLink;
+ 
++#define TRACE_YIELD_ENTRY	1	/* Starts after a fixed yield(). */
++#define TRACE_YIELD_EXIT	2	/* Ends at a fixed yield(). */
++
+ /* Trace object. */
+ typedef struct GCtrace {
+   GCHeader;
+@@ -279,7 +282,7 @@
+   uint8_t sinktags;	/* Trace has SINK tags. */
+   uint8_t topslot;	/* Top stack slot already checked to be allocated. */
+   uint8_t linktype;	/* Type of link. */
+-  uint8_t unused1;
++  uint8_t yieldflags;	/* Entry and exit may both stitch at yield(). */
+ #ifdef LUAJIT_USE_GDBJIT
+   void *gdbjit_entry;	/* GDB JIT entry. */
+ #endif
+diff --git a/src/lj_ffrecord.c b/src/lj_ffrecord.c
+--- a/src/lj_ffrecord.c
++++ b/src/lj_ffrecord.c
+@@ -117,6 +117,13 @@
+   const BCIns *pc = frame_pc(base-1);
+   TValue *pframe = frame_prevl(base-1);
+   int errcode;
++
++  /* Only share continuations of the real, zero-argument coroutine.yield
++  ** with discarded results. Exclude CALLM, tail calls and MULTRES.
++  */
++  if (J->fn->c.ffid == FF_coroutine_yield && bc_op(pc[-1]) == BC_CALL &&
++      bc_b(pc[-1]) == 1 && bc_c(pc[-1]) == 1)
++    J->cur.yieldflags |= TRACE_YIELD_EXIT;
+ 
+   /* Move func + args up in Lua stack and insert continuation. */
+   memmove(&base[1], &base[-1-LJ_FR2], sizeof(TValue)*nslot);
+diff --git a/src/lj_trace.c b/src/lj_trace.c
+--- a/src/lj_trace.c
++++ b/src/lj_trace.c
+@@ -255,13 +255,31 @@
+   }
+ }
+ 
++/* Selective flush must also detach stitches from other callers, including
++** suspended coroutines. A full flush already invalidates all links at once.
++*/
++static void trace_flushone(jit_State *J, GCtrace *T)
++{
++  if ((T->yieldflags & TRACE_YIELD_ENTRY)) {
++    MSize i;
++    for (i = 1; i < J->sizetrace; i++) {
++      GCtrace *prev = traceref(J, i);
++      if (prev && prev != T && prev->link == T->traceno &&
++          prev->linktype == LJ_TRLINK_STITCH &&
++          (prev->yieldflags & TRACE_YIELD_EXIT))
++        prev->link = 0;
++    }
++  }
++  trace_flushroot(J, T);
++}
++
+ /* Flush a trace. Only root traces are considered. */
+ void lj_trace_flush(jit_State *J, TraceNo traceno)
+ {
+   if (traceno > 0 && traceno < J->sizetrace) {
+     GCtrace *T = traceref(J, traceno);
+     if (T && T->root == 0)
+-      trace_flushroot(J, T);
++      trace_flushone(J, T);
+   }
+ }
+ 
+@@ -269,7 +287,7 @@
+ void lj_trace_flushproto(global_State *g, GCproto *pt)
+ {
+   while (pt->trace != 0)
+-    trace_flushroot(G2J(g), traceref(G2J(g), pt->trace));
++    trace_flushone(G2J(g), traceref(G2J(g), pt->trace));
+ }
+ 
+ /* Flush all traces. */
+@@ -418,6 +436,7 @@
+ {
+   lua_State *L;
+   TraceNo traceno;
++  int yieldentry = 0;
+ 
+   if ((J->pt->flags & PROTO_NOJIT)) {  /* JIT disabled for this proto? */
+     if (J->parent == 0 && J->exitno == 0 && bc_op(*J->pc) != BC_ITERN) {
+@@ -438,6 +457,33 @@
+     return;
+   }
+ 
++  /* cont_stitch has restored the Lua frame. For a fixed, result-less
++  ** yield in a non-vararg function the same CALL has the same live slots.
++  ** Only share root entries: they inherit no parent registers or snapshots.
++  */
++  if (J->parent == 0 && J->exitno && !(J->pt->flags & PROTO_VARARG)) {
++    GCtrace *prev = traceref(J, J->exitno);
++    if ((prev->yieldflags & TRACE_YIELD_EXIT) &&
++        prev->linktype == LJ_TRLINK_STITCH && bc_op(*J->pc) == BC_CALL &&
++        bc_b(*J->pc) == 1 && bc_c(*J->pc) == 1) {
++      TraceNo n;
++      for (n = J->pt->trace; n; ) {
++        GCtrace *T = traceref(J, n);
++        /* cont_stitch reserves self-links for blacklisted stitches. */
++        if (T != prev && (T->yieldflags & TRACE_YIELD_ENTRY) &&
++            gcref(T->startpt) == obj2gco(J->pt) &&
++            mref(T->startpc, const BCIns) == J->pc && T->startins == *J->pc) {
++          prev->link = n;
++          lj_gc_barriertrace(J2G(J), n);
++          J->state = LJ_TRACE_IDLE;
++          return;
++        }
++        n = T->nextroot;
++      }
++      yieldentry = TRACE_YIELD_ENTRY;
++    }
++  }
++
+   /* Get a new trace number. */
+   traceno = trace_findfree(J);
+   if (LJ_UNLIKELY(traceno == 0)) {  /* No free trace? */
+@@ -452,6 +498,7 @@
+   /* Setup enough of the current trace to be able to send the vmevent. */
+   memset(&J->cur, 0, sizeof(GCtrace));
+   J->cur.traceno = traceno;
++  J->cur.yieldflags = (uint8_t)yieldentry;
+   J->cur.nins = J->cur.nk = REF_BASE;
+   J->cur.ir = J->irbuf;
+   J->cur.snap = J->snapbuf;
+@@ -540,6 +587,8 @@
+   case BC_ITERC:
+     /* Trace stitching: patch link of previous trace. */
+     traceref(J, J->exitno)->link = traceno;
++    /* Use the prototype's existing, GC-traced root chain as the index. */
++    if ((J->cur.yieldflags & TRACE_YIELD_ENTRY)) goto addroot;
+     break;
+   default:
+     lj_assertJ(0, "bad stop bytecode %d", op);

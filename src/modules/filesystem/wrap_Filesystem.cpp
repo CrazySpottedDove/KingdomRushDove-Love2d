@@ -1032,6 +1032,14 @@ int extloader(lua_State *L)
 	return 1;
 }
 
+int w_createZip(lua_State *L);
+int w_extractZip(lua_State *L);
+int w_mountZip(lua_State *L);
+int w_validateZip(lua_State *L);
+int w_getZipHashes(lua_State *L);
+int w_mergeZip(lua_State *L);
+int w_replaceFile(lua_State *L);
+
 // List of functions to wrap.
 static const luaL_Reg functions[] =
 {
@@ -1044,6 +1052,13 @@ static const luaL_Reg functions[] =
 	{ "setSource", w_setSource },
 	{ "getSource", w_getSource },
 	{ "mount", w_mount },
+	{ "createZip", w_createZip },
+	{ "extractZip", w_extractZip },
+	{ "mountZip", w_mountZip },
+	{ "validateZip", w_validateZip },
+	{ "getZipHashes", w_getZipHashes },
+	{ "mergeZip", w_mergeZip },
+	{ "replaceFile", w_replaceFile },
 	{ "mountFullPath", w_mountFullPath },
 	{ "mountCommonPath", w_mountCommonPath },
 	{ "unmount", w_unmount },

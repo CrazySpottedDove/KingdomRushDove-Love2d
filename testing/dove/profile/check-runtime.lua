@@ -26,6 +26,24 @@ local hooked = setmetatable({v=3}, {__clone=function(t)
 end})
 assert(clone({hooked})[1].x == 4)
 assert(not pcall(clone, setmetatable({}, {__clone=function() error("hook") end})))
+do
+    local key = {}
+    local t = setmetatable({[0]=false, 7, [9]=value(2), [key]=hooked, removed=5}, {__index={x=9}})
+    t.removed = nil
+    t.self = t
+    assert(pin(t))
+    local copy, keys, values = table.clone(t), table.keys(t), table.collect(t)
+    assert(unpin(t) and not gc.isPinned(copy))
+    collectgarbage()
+    assert(getmetatable(copy) == nil and copy.self == t and copy[key] == hooked)
+    local i = 0
+    for k, v in pairs(t) do
+        i = i+1
+        assert(rawequal(keys[i], k) and rawequal(values[i], v) and rawequal(copy[k], v))
+    end
+    assert(i == 5 and #keys == i and #values == i and table.nkeys(copy) == i)
+    assert(#table.keys({}) == 0 and #table.collect({}) == 0 and table.nkeys({}) == 0)
+end
 local _, start = gc.status()
 gc.collect()
 local active, last = gc.status()

@@ -39,6 +39,7 @@ import android.os.Vibrator;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.Surface;
 import android.view.WindowManager;
@@ -418,6 +419,22 @@ public class GameActivity extends SDLActivity {
             // Game is already running. Send it as dropped file.
             sendUriAsDroppedFile(game);
         }
+    }
+
+    @Keep
+    public float[] getSupportedRefreshRates() {
+        Display display = getWindowManager().getDefaultDisplay();
+        Display.Mode current = display.getMode();
+        Display.Mode[] modes = display.getSupportedModes();
+        float[] rates = new float[modes.length];
+        int count = 0;
+        for (Display.Mode mode : modes) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                rates[count++] = mode.getRefreshRate();
+            }
+        }
+        return java.util.Arrays.copyOf(rates, count);
     }
 
     /**

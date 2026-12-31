@@ -25,6 +25,13 @@ set(lj_prepare
     COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/dove.relver" "${lj_dir}/.relver")
 option(DOVE_ASYNC_JIT "Build the experimental Windows x64 Dev side trace assembler" OFF)
 set(lj_patches "${love_SOURCE_DIR}/dependencies/luajit-runtime.patch")
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" lj_processor)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+   (lj_processor MATCHES "^(x86_64|amd64|aarch64|arm64)$" OR
+    CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64" OR ANDROID_ABI STREQUAL "arm64-v8a"))
+    list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-resume.patch")
+    set_property(SOURCE src/modules/love/love.cpp APPEND PROPERTY COMPILE_DEFINITIONS DOVE_VM_RESUME)
+endif()
 if(NOT DOVE_PLAYER)
     list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-dev.patch")
 endif()
@@ -35,6 +42,7 @@ if(DOVE_ASYNC_JIT)
     endif()
     list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-async.patch")
 endif()
+list(APPEND lj_patches "${love_SOURCE_DIR}/dependencies/luajit-yield.patch")
 foreach(lj_patch IN LISTS lj_patches)
     list(APPEND lj_inputs "${lj_patch}")
     list(APPEND lj_prepare COMMAND "${CMAKE_COMMAND}" -E env

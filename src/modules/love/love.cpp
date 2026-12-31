@@ -293,14 +293,15 @@ static int w_print_sdl_log(lua_State *L)
 #endif
 
 #ifdef DOVE_PROFILE_STARTUP
-// Include the OpenAL worker, but keep load timings specific to the main thread.
+// Include startup workers, but keep load timings specific to the main thread.
 static std::mutex startupMutex;
 static std::vector<std::pair<long long, std::string>> startupMarks;
 
 void love_startupMark(const char *name)
 {
 	static const DWORD mainThread = GetCurrentThreadId();
-	if (GetCurrentThreadId() != mainThread && std::strncmp(name, "openal.", 7) != 0)
+	if (GetCurrentThreadId() != mainThread && std::strncmp(name, "openal.", 7) != 0
+		&& std::strncmp(name, "vk.warmup.", 10) != 0)
 		return;
 	LARGE_INTEGER counter;
 	QueryPerformanceCounter(&counter);
@@ -571,7 +572,8 @@ static int w_deprecation__gc(lua_State *)
 	return 0;
 }
 
-// Like coroutine.resume, but distinguish a yield from a normal return.
+#ifndef DOVE_VM_RESUME
+// Fallback for runtimes without Dove's LuaJIT fast function.
 static int w_resumeWithStatus(lua_State *L)
 {
 	const int suspended = lua_upvalueindex(1);
@@ -632,6 +634,7 @@ static int w_resumeWithStatus(lua_State *L)
 		lua_xmove(co, L, nresults);
 	return nresults + 1;
 }
+#endif
 
 static void luax_addcompatibilityalias(lua_State *L, const char *module, const char *name, const char *alias)
 {
@@ -658,6 +661,7 @@ int luaopen_love(lua_State *L)
 
 	love::luax_insistpinnedthread(L);
 
+#ifndef DOVE_VM_RESUME
 	lua_getglobal(L, "coroutine");
 	if (lua_istable(L, -1))
 	{
@@ -668,6 +672,7 @@ int luaopen_love(lua_State *L)
 		lua_setfield(L, -2, "resumeWithStatus");
 	}
 	lua_pop(L, 1);
+#endif
 
 	love::luax_insistglobal(L, "love");
 

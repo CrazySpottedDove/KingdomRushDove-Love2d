@@ -42,6 +42,9 @@
 #include <sstream>
 #include <array>
 #include <tuple>
+#ifdef LOVE_WINDOWS
+#include <future>
+#endif
 
 #define VOLK_IMPLEMENTATION
 #include "libraries/volk/volk.h"
@@ -201,7 +204,8 @@ Graphics::Graphics()
 		throw love::Exception("couldn't create vulkan instance: %s", Vulkan::getErrorString(result));
 	}
 
-	volkLoadInstance(instance);
+	love_startupMark("vk.instance.created");
+	volkLoadInstanceOnly(instance);
 	love_startupMark("vk.instance");
 
 	// Reject unsupported devices before choosing Vulkan over another backend.
@@ -753,6 +757,21 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 
 		msaaSamples = getMsaaCount(settings.msaa);
 
+#ifdef LOVE_WINDOWS
+		// Keep the swapchain on the window thread. Only glslang's CPU tables are shared.
+		std::future<void> compiler;
+		if (createBaseObjects)
+		{
+			try
+			{
+				compiler = std::async(std::launch::async, Shader::warmupCompiler, optionalDeviceExtensions.spirv14);
+			}
+			catch (const std::system_error &)
+			{
+				// Without a worker the first shader initializes glslang as usual.
+			}
+		}
+#endif
 		createSwapChain(support);
 		love_startupMark("vk.swapchain");
 		createImageViews();
@@ -822,6 +841,11 @@ bool Graphics::setMode(void *context, const BackbufferSettings &settings)
 			}
 
 			love_startupMark("vk.shader.begin");
+#ifdef LOVE_WINDOWS
+			if (compiler.valid())
+				compiler.get();
+			love_startupMark("vk.shader.ready");
+#endif
 			Shader::current = Shader::getStandardShader(Shader::STANDARD_DEFAULT);
 			love_startupMark("vk.shader");
 			createQuadIndexBuffer();

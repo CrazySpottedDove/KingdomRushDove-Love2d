@@ -169,6 +169,10 @@ public:
 	Shader(StrongRef<love::graphics::ShaderStage> stages[], const CompileOptions &options);
 	virtual ~Shader();
 
+#ifdef LOVE_WINDOWS
+	static void warmupCompiler(bool spirv14);
+#endif
+
 	bool loadVolatile() override;
 	void unloadVolatile() override;
 

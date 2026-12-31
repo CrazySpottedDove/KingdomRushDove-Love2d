@@ -17,11 +17,11 @@
 | Android arm64 启动器 | `make android RELEASE=1` | `dist/release/android/*normal*unsigned.apk` |
 | Android arm64 内嵌游戏 | `make android-package GAME=/path/game.love RELEASE=1` | `dist/release/android/*embed*unsigned.apk` |
 
-玩家版对桌面引擎启用链接时优化和无用代码剔除，Linux 仅在安装阶段剥离符号。Android 保留 LTO、R8 和资源压缩，同时在链接时合并可安全合并的相同函数。沿用原有模块集合、LuaJIT 和 FFI，不要求玩家 CPU 支持构建机器的特有指令集。
+玩家版对桌面引擎启用链接时优化和无用代码剔除，Linux 仅在安装阶段剥离符号。Android 保留 LTO、R8 和资源压缩，同时在链接时合并可安全合并的相同函数。三端都保留 LuaJIT 和 FFI。物理、手柄和视频模块在两种构建中均关闭。玩家版还关闭传感器和 LuaSocket，网络请求使用内置的 [lua-https](src/libraries/luahttps/readme.md)。
 
 ## 从根目录构建
 
-需要 Git、Python 3.9+ 和 CMake。首次克隆可加 `--recurse-submodules`，也可运行 `python build.py setup` 初始化锁定的 megasource 和 LuaJIT 子模块。
+需要 Git、Python 3.9+ 和 CMake 3.19+。首次克隆可加 `--recurse-submodules`，也可运行 `python build.py setup` 初始化锁定的 megasource 和 LuaJIT 子模块。
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
@@ -32,7 +32,7 @@
 
 也可以用 `make linux`、`make windows`、`make android` 或 `make android-package GAME=/path/to/game.love`。用 `-j 4` 或 `JOBS=4` 限制构建并发。桌面端构建在对应系统上执行。三端的持续集成配置见 [Dove 工作流](.github/workflows/dove.yml)。
 
-- Linux 需要 GCC、GNU Make、Ninja、pkg-config、SDL3、FreeType、HarfBuzz、OpenAL、ModPlug、Theora、Vorbis、Ogg、zlib 和开发头文件。运行 `dist/linux/bin/love testing/dove` 验证启动，或把最后一个参数换成游戏目录。安装目录依赖系统动态库。
+- Linux 需要 GCC、GNU Make、Ninja、pkg-config、SDL3 3.1.3+、FreeType、HarfBuzz、OpenAL、ModPlug、Theora、Vorbis、Ogg、zlib、libcurl 和开发头文件。运行 `dist/linux/bin/love testing/dove` 验证启动，或把最后一个参数换成游戏目录。安装目录依赖系统动态库。
 - Windows 使用 Visual Studio 2022 的 C++ 桌面工具和 Windows SDK。在 x64 开发者命令行中使用 Ninja，普通终端使用 VS 生成器。WSL 中用 `make windows` 自动同步到 Windows 临时目录，复用编译缓存并将产物复制回来。如果 VS 未注册，用 `git config --local dove.vsDevCmd 'D:\路径\Common7\Tools\VsDevCmd.bat'` 指定入口。
 - Android 在 Linux 上使用宿主 C 编译器、GNU Make、JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
 - 三端的多纹理 SpriteBatch 统一处理精灵排序、位置插值和绘制。Android CI 检查 APK 内原生库的 ZIP 对齐和 ELF 加载段对齐。
@@ -42,9 +42,25 @@
 
 三端都从 [dependencies/LuaJIT](dependencies/LuaJIT) 构建。LuaJIT 和 [lua-https](src/libraries/luahttps) 静态链接进引擎库（Windows 的 `love.dll`、Linux 的 `liblove-*.so` 和 Android 的 `libliblove.so`）。启动器和引擎共享同一份 Lua API，脚本直接使用 `require("ffi")` 和 `require("https")`。请配套更新启动器和引擎库，移除旧的独立 LuaJIT 和 HTTPS 库。更新时在子模块检出上游提交，检查开发补丁能否应用，再在本仓库提交子模块指针。构建过程只在各平台的构建目录里生成文件。
 
+[引擎初始化](src/modules/love/jitsetup.lua)将主线程和 LÖVE 工作线程的 `hotexit` 设为 80，`maxtrace` 保持 2,000。[续接补丁](dependencies/luajit-yield.patch)允许同一虚拟机中、同一函数原型的同一处 `coroutine.yield()` 复用已编译的后续代码。仅限无参、丢弃返回值且所在函数不接受变长参数的普通调用。对照数据和限制见[协程测试记录](testing/dove/profile/luajit.md#原生恢复与-yield-续接复用)。
+
 开发版应用 [luajit-dev.patch](dependencies/luajit-dev.patch)。调用 `jit.dovestats(true)` 开启统计，`jit.dovestats()` 读数，`jit.dovestats(false)` 停止计数。计数器在同一虚拟机的协程之间共享，开关不会清零。玩家版不包含这个补丁。
 
 按返回顺序，前三项是 GC、GC 原子阶段、JIT 录制及编译的累计时钟计数。原子阶段已包含在 GC 中，JIT 耗时扣除了内部 GC。随后是分配增长字节数、增量 GC 步数、原子阶段次数、成功编译数、中止数、全局 trace 清空次数、完整 GC 次数和时钟频率。两次读数之差除以频率得到秒数。分配量包含扩容，不扣除释放。计时包含线程被挂起的时间。
+
+## 协程恢复
+
+`coroutine.resumeWithStatus(co, ...)` 在一次原生调用中恢复协程并报告结果。参数传递规则与 `coroutine.resume` 相同。第一个返回值是状态字符串，**不能按布尔值判断成功**。
+
+Windows x64、Linux x64 和 Android ARM64 使用 [LuaJIT 内置实现](dependencies/luajit-resume.patch)，复用 `coroutine.resume` 的参数搬运、切换和栈扩容逻辑。状态字符串缓存在函数中。未启用该补丁的构建使用 C++ 实现。
+
+| 首个返回值 | 后续返回值 |
+| --- | --- |
+| `"suspended"` | 本次 `coroutine.yield(...)` 的所有值 |
+| `"dead"` | 协程正常结束时的所有返回值 |
+| `"error"` | 原始错误对象，或无法恢复协程的原因 |
+
+中间和末尾的 `nil` 都会保留。首参类型错误会抛出参数错误。插件可以继续使用标准的 `coroutine.resume` 和 `coroutine.status`。如需交替使用两种恢复接口，每次按所调用接口的约定处理结果。
 
 ## 多纹理 SpriteBatch
 
@@ -80,7 +96,7 @@ end
 
 ### 批量提交精灵
 
-游戏的 `all/render_utils.lua` 通过 LuaJIT FFI 写入可复用的 `love.data.newByteData`。每条指令采用本机字节序，长度为 56 字节。使用 `getFFIPointer()` 时必须保留 ByteData 对象的强引用。
+`addBuffer` 和 `drawBuffer` 使用同一种指令。前者追加到批次，后者立即绘制。每条指令采用本机字节序，长度为 56 字节。使用 `getFFIPointer()` 时必须保留 ByteData 对象的强引用。
 
 ```c
 struct SpriteCommand {
@@ -94,7 +110,7 @@ struct SpriteCommand {
 
 缓冲区写满时可继续调用 `addBuffer`，中途无需绘制。绘制后调用 `clear()` 可以复用注册表。图集卸载或替换后调用 `clearFrames()` 并丢弃缓存的编号。
 
-使用 `dist/linux/bin/love testing/dove/multisprite --renderers opengl` 验证像素、绘制次数、指令校验和资源释放，也可指定 `vulkan`。
+游戏还使用 [SpriteState](src/modules/graphics/SpriteBatch.h) 在引擎内插值和排序。逻辑帧调用 `prepareSprites(lag, byteData, count, true)` 共享快照，纯插值帧调用 `prepareSprites(lag)`。共享期间须保持缓冲区内容不变，直到用完该快照。用 `drawInterpolated` 绘制，用 `getSpritePosition(index)` 读取插值后的坐标和绘制顺序。
 
 ### Vulkan 顶点上传与 Android 支持
 
@@ -104,15 +120,17 @@ Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 
 
 用调试启动器打开打包为 `.love` 的 [SpriteBatch 自检](testing/dove/multisprite/main.lua)，可以在手机屏幕查看后端、GPU、像素和分批测试结果。若要单独测 GLES，在测试包的 `conf.lua` 内设置 `t.graphics.renderers = {"opengl"}`。
 
-## 战斗性能测试
+## 测试与性能记录
+
+[测试说明](testing/readme.md)列出了引擎自检和上游模块测试的入口。[Android 和 Windows 的 Vulkan 对照](testing/dove/profile/android-vulkan.md)记录了无眠林冢第 15 波的呈现、提交和同步开销。
 
 Windows x64 和 Linux 可以用 [第一关百倍出怪测试](testing/dove/profile/wave.md) 交替运行两个引擎，记录每帧耗时、LuaJIT 调用栈、纹理占用和关卡往返后的图集帧数。
 
-Linux 构建完成后，用 `python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2` 采集主线程运行数据。加 `--batches` 单独统计精灵批次拆分原因。测试使用临时游戏副本。详见[测试方法和实测结果](testing/dove/profile/README.md)。
+Linux 构建完成后，用 `python3 testing/dove/profile/run.py ~/KingdomRushDove --repeat 2` 采集主线程运行数据。测试使用临时游戏副本。详见[测试方法和实测结果](testing/dove/profile/README.md)。
 
 ## 同步官方更新
 
-本项目从 Dove 定制提交 `640dba246` 起步，初始分叉点为 `5670df13b`。合并提交 `435a8b977` 已纳入官方 main 至 `cd273035e`。Android 外壳来自原工程 `476ccee9` 及本地构建参数，保留了安卓排序库，移除了本地签名配置。物理、手柄、视频模块沿用原来的裁剪设置。
+本项目从 Dove 定制提交 `640dba246` 起步，初始分叉点为 `5670df13b`。合并提交 `435a8b977` 已纳入官方 main 至 `cd273035e`。Android 外壳来自原工程 `476ccee9` 及本地构建参数，现由 [platform/android](platform/android) 维护。
 
 `make upstream` 获取 [LÖVE 的 main 分支](https://github.com/love2d/love/commits/main/) 并列出差异，不会合并。手动操作时可使用以下命令。
 
@@ -123,122 +141,3 @@ git merge-tree --write-tree HEAD upstream/main
 ```
 
 `merge-tree` 只检查已提交的树。合入前先在独立分支测试三端，并用实际游戏验证插件、存档和渲染。Windows 和 Android 共用 [megasource](https://github.com/love2d/megasource) 的固定提交，单独评估其中的 SDL3 更新。合并引擎时不会自动更新 Android 外壳。
-
-## 上游说明
-
-LÖVE is an *awesome* framework you can use to make 2D games in Lua. It's free, open-source, and works on Windows, macOS, Linux, Android, and iOS.
-
-[![Build Status: Github CI](https://github.com/love2d/love/workflows/continuous-integration/badge.svg)](https://github.com/love2d/love/actions?query=workflow%3Acontinuous-integration)
-
-Documentation
--------------
-
-We use our [wiki][wiki] for documentation.
-If you need further help, feel free to ask on our [forums][forums], our [Discord server][discord], or our [subreddit][subreddit].
-
-Repository
-----------
-
-We use the 'main' branch for development of the next major release, and therefore it should not be considered stable.
-
-There are also branches for currently released major versions, which may have fixes and changes meant for upcoming patch releases within that major version.
-
-We tag all our releases (since we started using mercurial and git), and have binary downloads available for them.
-
-Experimental changes are sometimes developed in a separate [love-experiments][love-experiments] repository.
-
-Builds
-------
-
-Files for releases are in the [releases][releases] section on GitHub. [The site][site] has links to files and additional platform content for the latest release.
-
-There are also unstable/nightly builds:
-
-- Builds for some platforms are automatically created after each commit and are available through GitHub's CI interfaces.
-- For ubuntu linux they are in [ppa:bartbes/love-unstable][unstableppa]
-- For arch linux there's [love-git][aur] in the AUR.
-
-Test Suite
-----------
-
-The test suite in `testing/` covers all the LÖVE APIs, and tests them the same way developers use them. You can view current test coverage from any [action][workflows].  
-You can run the suite locally like you would run a normal LÖVE project, e.g.:  
-`love testing`
-
-See the [readme][testsuite] in the testing folder for more info.  
-
-Contributing
-------------
-
-The best places to contribute are through the issue tracker and the official Discord server.
-
-For code contributions, pull requests and patches are welcome. Be sure to read the [source code style guide][codestyle].
-Changes and new features typically get discussed in the issue tracker or on Discord or the forums before a pull request is made.
-
-> [!NOTE] 
-> Pull requests, bug reports, and other contributions made with LLM / generative AI technology will not be accepted.
-
-Compilation
------------
-
-### Windows
-Follow the instructions at the [megasource][megasource] repository page.
-
-### *nix
-Because in-tree builds are not allowed, the Makefiles needs to be generated in a separate build directory. In this example, folder named `build` is used:
-
-	$ cmake -B build -S. --install-prefix $PWD/prefix # this will create the directory `build/`.
-	$ cmake --build build --target install -j$(nproc) # this will build with all cores and put the files in `prefix/`.
-
-> [!NOTE]  
-> CMake 3.15 and earlier doesn't support `--install-prefix`. In that case, use `-DCMAKE_INSTALL_PREFIX=` instead.
-
-### macOS
-Download or clone [this repository][dependencies-apple] and copy, move, or symlink the `macOS/Frameworks` subfolder into love's `platform/xcode/macosx` folder and the `shared` subfolder into love's `platform/xcode` folder.
-
-Then use the Xcode project found at `platform/xcode/love.xcodeproj` to build the `love-macosx` target.
-
-### iOS
-Building for iOS requires macOS and Xcode.
-
-Download the `love-apple-dependencies` zip file corresponding to the LÖVE version being used from the [Releases page][dependencies-ios],
-unzip it, and place the `iOS/libraries` subfolder into love's `platform/xcode/ios` folder and the `shared` subfolder into love's `platform/xcode` folder.
-
-Or, download or clone [this repository][dependencies-apple] and copy, move, or symlink the `iOS/libraries` subfolder into love's `platform/xcode/ios` folder and the `shared` subfolder into love's `platform/xcode` folder.
-
-Then use the Xcode project found at `platform/xcode/love.xcodeproj` to build the `love-ios` target.
-
-See `readme-iOS.rtf` for more information.
-
-### Android
-Visit the [Android build repository][android-repository] for build instructions.
-
-Dependencies
-------------
-
-- SDL3
-- OpenGL 3.3+ / OpenGL ES 3.0+ / Vulkan / Metal
-- OpenAL
-- Lua / LuaJIT / LLVM-lua
-- FreeType
-- harfbuzz
-- ModPlug
-- Vorbisfile
-- Theora
-
-[site]: https://love2d.org
-[wiki]: https://love2d.org/wiki
-[forums]: https://love2d.org/forums
-[discord]: https://discord.gg/rhUets9
-[subreddit]: https://www.reddit.com/r/love2d
-[dependencies-apple]: https://github.com/love2d/love-apple-dependencies
-[dependencies-ios]: https://github.com/love2d/love/releases
-[megasource]: https://github.com/love2d/megasource
-[unstableppa]: https://launchpad.net/~bartbes/+archive/love-unstable
-[aur]: https://aur.archlinux.org/packages/love-git
-[love-experiments]: https://github.com/slime73/love-experiments
-[codestyle]: https://love2d.org/wiki/Code_Style
-[android-repository]: https://github.com/love2d/love-android
-[releases]: https://github.com/love2d/love/releases
-[testsuite]: https://github.com/love2d/love/tree/main/testing
-[workflows]: https://github.com/love2d/love/actions/workflows/main.yml?query=branch%3Amain

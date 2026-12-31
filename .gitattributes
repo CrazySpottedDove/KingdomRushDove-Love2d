@@ -11,4 +11,6 @@
 /dependencies/luajit-runtime.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 /dependencies/luajit-dev.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 /dependencies/luajit-async.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+/dependencies/luajit-resume.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+/dependencies/luajit-yield.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 /license.txt whitespace=cr-at-eol

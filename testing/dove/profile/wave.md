@@ -18,7 +18,7 @@ python3 testing/dove/profile/bench.py ~/KingdomRushDove dist/release/linux/bin/l
 | `--width`、`--height`、`--frames`、`--multiplier` | 默认 2560×1440、1440 帧、100 倍出怪。改变帧数可能跨波次。 |
 | `--hud` | 同时启用游戏的性能统计和 `perf_ui`。 |
 | `--sample` | 单独采样 LuaJIT 状态及最多五层调用栈。采样会改变运行时间。 |
-| `--events` | 单独记录每帧的音频更新时间、播放调用、重叠声道、待插入和待移除的实体数量。日志写入和计数会影响计时。 |
+| `--events` | 单独记录每帧的音频更新时间、播放尝试、实际启动、重叠声道、待插入和待移除的实体数量。日志写入和计数会影响计时。 |
 | `--memory 3` | 记录图集和帧槽，往返关卡与地图三次，核对缩放。与采样分开运行。 |
 | `--memory 3 --lazy-towers` | 只在临时副本里使用现有的延迟加载路径，记录同步补载耗时。 |
 | `--preload go_towers_group1-1 go_towers_group2-1 go_towers_group3-1 go_towers_group4-1 go_towers_group5-1 go_towers_group6-1` | 与上一行组合，预先加载这个场景实际用到的六页。 |
@@ -66,13 +66,28 @@ python3 testing/dove/profile/bench.py ~/KingdomRushDove dist/release/linux/bin/l
 | 716 | 156 | 78 → 3 | 0.630 → 0.133 | 1.610 → 1.488 |
 | 1242 | 230 | 115 → 3 | 0.943 → 0.079 | 1.721 → 1.273 |
 
-`all/sound_db.lua:466` 只合并主动启用 `limit_to_group`、连续入队、同一声音定义且没有自定义参数的请求。当前只为 `_assets/kr1-desktop/sounds/sounds.lua:3397` 的 `DeathEplosion` 开启，按实际组容量保留。六轮的战斗快照、各次特效数和三个声道的状态、音量都匹配，音量均为 0.4。空音频驱动只能核对这些状态，仍需真实设备试听。`--events` 在绘制完成后读取声道，在 Linux 软件渲染测试中有短音效此时已经结束。全段均值没有稳定变化，收益集中在群杀后。游戏仓库的 `luajit scripts/test/sound_db.lua` 覆盖自定义参数、插入其他音效、改变声道上限及替换声音定义。
+上表测量的是 `1caabfdc2` 在入队时对 `DeathEplosion` 做的处理，收益主要集中在群杀后。后续实验取消了单项开关和入队过滤，由播放阶段决定是否抢占声道。本轮新启动的同一普通音效已经占满整组时，无需停掉其中一个再重播。自定义参数、循环、定位、引用计数和选曲模式继续按原流程处理。
 
-复现时分别使用两版游戏和同一引擎，加上 `--events`。用日志中同一帧号的 `audio_ms`、`plays` 和 `voice` 对照 CSV 中的 `update`，再检查前一帧的 `insert`。使用不同存档、塔配置或随机种子时，先按事件找到对应帧。后续可测量批量特效创建与插入，需保留实体编号、随机数消耗和插件回调顺序。
+`--events` 中 `attempts` 统计进入 `_play` 的次数，`plays` 统计成功追加的活动音源记录。Windows OpenGL 和 Vulkan 实测三帧的 `attempts` 分别是 66、78、115，`plays` 均为 3，三个声道的音量均为 0.4。空音频驱动只能核对状态，仍需真实设备试听。`voice` 在绘制完成后读取，慢速软件渲染时短音效可能已经结束。游戏仓库可用 `luajit scripts/test/sound_db.lua` 验证。
+
+复现时分别使用两版游戏和同一引擎，加上 `--events`。用日志中同一帧号的 `audio_ms`、`attempts`、`plays` 和 `voice` 对照 CSV 中的 `update`，再检查前一帧的 `insert`。使用不同存档、塔配置或随机种子时，先按事件找到对应帧。后续可测量批量特效创建与插入，需保留实体编号、随机数消耗和插件回调顺序。
 
 ### LuaJIT 样本
 
 另一次 Vulkan 探索运行关闭面板，采样 2880 帧，覆盖到第二波。1743 个样本中，`all/gg_views.lua` 的 `G.printf` 和 `getWrap` 两处分别出现 119 和 94 次，`all/script_utils.lua` 的敌人步进函数靠近协程让出的位置出现 121 次，`all/render_utils.lua` 的添加、提交和遍历三处合计 210 次。栈顶也可能在等待底层调用或切换协程。需要独立测量才能判断改写哪段逻辑更划算。
+
+### 主脚本与协程
+
+Windows Vulkan Release，关闭面板，第一关第一波，固定 144 Hz，预热 200 帧后记录 1,440 帧。临时副本在 `main_script:on_update` 外计时，脚本内部的移动、索敌和死亡处理都计入 `coro`。原型让普通无远程攻击的行走按原实体顺序直接更新，遇到阻挡、眩晕、死亡或地形变化时恢复协程。下表取各轮平均耗时的中位数，单位为每帧毫秒。两组均使用相同的入队版音效代码。
+
+| 出怪倍率 | 每版轮数 | 原版 coro | 原型 coro | 原版 update | 原型 update |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 6 | 0.210 | 0.173 | 0.483 | 0.444 |
+| 300 | 3 | 0.493 | 0.383 | 1.122 | 0.951 |
+
+100 倍时，按每帧登记数重放只做 yield 的协程，平均每帧约 242 个槽，用时约 0.038 ms。空协程的栈和实体表更小，只能做量级对照。另两轮在恢复协程和默认行走内部计数，哥布林恢复 241,724 次，默认行走成功步进 234,365 次。两个计时区间嵌套，不能相加。
+
+另用播放阶段处理音效的副本单独复核行为，不纳入耗时。100 倍和 300 倍各对比 1,440 帧，主脚本的实体 ID、顺序及每个敌人的位置、速度、目标点、路径、血量、死亡、眩晕与阻挡数量逐字节相同。两组恢复协程的次数分别从 279,576 降至 45,211，及从 821,655 降至 45,984。原型仅用于验证方向，未覆盖插件覆写、脚本异常恢复与全关卡行为。
 
 ## 内存与关卡切换
 
@@ -86,6 +101,8 @@ python3 testing/dove/profile/bench.py ~/KingdomRushDove dist/release/linux/bin/l
 | OpenGL 预载六页 | 104 | 218.3 | 71.2 | 796.6 | 495.0 |
 
 `getStats().texturememory` [来自引擎的纹理计数](../../../src/modules/graphics/Graphics.cpp#L2817)。Windows 工作集表示进程驻留的物理内存，私有提交包括尚未驻留的部分。Linux 分别记录 VmRSS 和 RssAnon。各项可能重叠，不能相加或用来推断物理显存。纹理上传后 [OpenGL](../../../src/modules/graphics/opengl/Texture.cpp#L236) 和 [Vulkan](../../../src/modules/graphics/vulkan/Texture.cpp#L49) 都清除初始图像切片的引用，Vulkan 还会[延后回收上传缓冲区](../../../src/modules/graphics/vulkan/Texture.cpp#L731)。本次默认 Vulkan 进程在关卡就绪时工作集 1320.8 MiB，预热后降到 737.3 MiB。单个快照不足以判定泄漏。
+
+另用弱键表追踪游戏 `lib/klove/image_db.lua` 两处直接传给 `newImage` 的数据对象。Windows 两个后端各 71 次上传，累计 744.2 MiB，关卡就绪时表中均已无存活项。这个数字是累计传入量，不能视为峰值，也无法反映驱动的内部副本。Vulkan 在[对应帧的栅栏完成后](../../../src/modules/graphics/vulkan/Graphics.cpp#L1526)执行延迟回收。另一次实测有 1,228 个静态 OGG 音效，按 16 位采样、声道数和每个文件的样本帧数估算约 163.4 MiB。[克隆音源共享静态缓冲区](../../../src/modules/audio/openal/Source.cpp#L223)，估算中每个源池只计一次。
 
 ### 防御塔图集
 

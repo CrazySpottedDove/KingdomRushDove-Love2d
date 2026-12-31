@@ -806,10 +806,19 @@ void Window::updateSettings(const WindowSettings &newsettings, bool updateGraphi
 	settings.depth = newsettings.depth;
 
 	SDLDisplayIDs displayids;
-	const SDL_DisplayMode *dmode = SDL_GetCurrentDisplayMode(displayids.ids[settings.displayindex]);
+	love_startupMark("window.refresh.begin");
+	SDL_DisplayID display = displayids.ids[settings.displayindex];
+#ifdef LOVE_WINDOWS
+	// SDL_GetCurrentDisplayMode enumerates every exclusive mode on first use.
+	bool exclusive = settings.fullscreen && settings.fstype == FULLSCREEN_EXCLUSIVE;
+	const SDL_DisplayMode *dmode = exclusive ? SDL_GetCurrentDisplayMode(display) : SDL_GetDesktopDisplayMode(display);
+#else
+	const SDL_DisplayMode *dmode = SDL_GetCurrentDisplayMode(display);
+#endif
+	love_startupMark("window.refresh.end");
 
 	// May be 0 if the refresh rate can't be determined.
-	settings.refreshrate = dmode->refresh_rate;
+	settings.refreshrate = dmode ? dmode->refresh_rate : 0.0;
 
 	// Update the viewport size now instead of waiting for event polling.
 	if (updateGraphicsViewport && graphics.get())
@@ -954,6 +963,19 @@ Window::DisplayOrientation Window::getDisplayOrientation(int displayindex) const
 std::vector<Window::DisplayMode> Window::getFullscreenModes(int displayindex) const
 {
 	std::vector<DisplayMode> sizes;
+
+#ifdef LOVE_ANDROID
+	// SDL's Android driver publishes only one desktop mode.
+	if (displayindex == 0)
+	{
+		int width, height;
+		getDesktopDimensions(displayindex, width, height);
+		for (float rate : love::android::getSupportedRefreshRates())
+			sizes.push_back({width, height, rate});
+		if (!sizes.empty())
+			return sizes;
+	}
+#endif
 
 	int count = 0;
 	SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(GetSDLDisplayIDForIndex(displayindex), &count);

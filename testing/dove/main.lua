@@ -1,5 +1,8 @@
 local function checkResumeWithStatus()
 	local resume = coroutine.resumeWithStatus
+	if jit.arch == "x64" or jit.arch == "arm64" then
+		assert(require("jit.util").funcinfo(resume).ffid, "missing LuaJIT resumeWithStatus")
+	end
 	local function expect(count, ...)
 		assert(select("#", ...) == count)
 		return ...
@@ -54,6 +57,22 @@ local function checkResumeWithStatus()
 	assert(expect(129, resume(co, unpack(many))) == "suspended")
 	assert(expect(129, coroutine.resume(co, unpack(many))) == true)
 	assert(coroutine.status(co) == "dead")
+
+	-- Force the caller to grow its stack while copying results, without
+	-- first growing it by passing the same number of arguments.
+	for i = 129, 2048 do many[i] = i end
+	co = coroutine.create(function()
+		coroutine.yield(unpack(many))
+		return unpack(many)
+	end)
+	assert(expect(2049, resume(co)) == "suspended")
+	assert(expect(2049, resume(co)) == "dead")
+
+	local wrapped = coroutine.wrap(function(x)
+		return coroutine.yield(x)
+	end)
+	assert(wrapped(1) == 1 and wrapped(2) == 2)
+	assert(not pcall(wrapped))
 end
 
 local function checkWindowsPaths()
