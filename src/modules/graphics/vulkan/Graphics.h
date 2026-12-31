@@ -197,6 +197,9 @@ struct QueueFamilyIndices
 {
 	Optional<uint32_t> graphicsFamily;
 	Optional<uint32_t> presentFamily;
+#ifdef DOVE_PROFILE_RENDER
+	uint32_t timestampBits = 0;
+#endif
 
 	bool isComplete() const
 	{
@@ -434,6 +437,10 @@ private:
 	std::vector<VkSemaphore> imageAvailableSemaphores;
 	std::vector<VkSemaphore> renderFinishedSemaphores;
 	std::vector<VkFence> inFlightFences;
+#ifdef DOVE_PROFILE_RENDER
+	VkQueryPool timestampPool = VK_NULL_HANDLE;
+	std::vector<double> timestampFrames;
+#endif
 	int vsync = 1;
 	VkDeviceSize minUniformBufferOffsetAlignment = 0;
 	bool imageRequested = false;

@@ -27,9 +27,10 @@ git -C dependencies/LuaJIT log -1 --format=%ct > "$cache/dependencies/LuaJIT/.re
         python.exe build.py windows -j "$@"
     fi
 )
-if [[ ${2:-} == --profile-startup ]]; then
-    mkdir -p build/startup/windows
-    cp "$cache"/build/startup/windows/stage/*.{exe,dll} build/startup/windows/
+if [[ ${2:-} == --profile-* ]]; then
+    profile=build/${2#--profile-}/windows
+    mkdir -p "$profile"
+    cp "$cache/$profile"/stage/*.{exe,dll} "$profile/"
 elif [[ ${2:-} == --release ]]; then
     mkdir -p dist/release
     cp "$cache/dist/release/windows.zip" dist/release/

@@ -204,3 +204,21 @@ Android 最小化时，设备支持成对的暂停和恢复扩展才让维护线
 | 帧工作时间 P99.9，毫秒 | 4.579 | 5.147 |
 
 固定游戏种子仍不能固定 trace 清空时刻。编译峰值下降没有转化为稳定的长帧改善。扩大热计数表的单轮试验也没有给出保留依据。两个实验均已撤回，未改 JIT 调度和阈值。
+
+### 引擎绘制分段计时
+
+在 WSL 中运行 `bash platform/windows/build-wsl.sh 8 --profile-render`，输出位于 `build/render/windows`。原生 Windows 使用 `python build.py windows --profile-render`，输出位于 `build/render/windows/stage`。这是单独的优化构建。开发版和分发版都不启用计时。
+
+`love.graphics.getRenderProfile(out)` 将当前线程自上次读取以来的累计毫秒数和调用次数写入表，清空这些计数并返回该表。省略参数会创建表。可以在画世界前、画飘字前、画界面前后以及 present 后分别读取。读取不会强制提交尾批，跨区间的工作归入实际执行的区间。每个字段的次数以 `Calls` 结尾，例如 `spriteCalls`。
+
+| 分组 | 计时范围 |
+| --- | --- |
+| sprite、upload | SpriteBatch 增加精灵、批量生成顶点和多纹理分组，共享流缓冲上传 |
+| texture、textLayout、textVertices | 纹理绘制与变换，文字布局和字形生成，文字顶点提交 |
+| batch、slots、flush | 自动合批请求，跨纹理槽位查找与首次准备，非空批次提交 |
+| record、descriptors、descriptorWrites | Vulkan 绘制命令录制，描述符准备和绑定，vkUpdateDescriptorSets |
+| submit、present、wait、acquire | 队列提交，交换链呈现，帧栅栏与同步读回等待，获取交换链图像 |
+
+CPU 计时使用单调时钟，扣除嵌套的其他测量区间，包含驱动等待。各项只覆盖被测函数，未覆盖 Lua 包装层和部分状态管理。每个精灵都调用 add 的路径会额外承担逐次取时成本。比较端到端耗时要使用关闭插桩的 Release。
+
+Vulkan 的 `frame` 是正在录制的帧号。每个飞行帧独占两个时间戳查询。复用帧槽位时，在原有栅栏返回后读取查询，无需额外等待。`gpu` 是 `gpuFrame` 对应帧从首个时间戳到提交前末尾时间戳之间的 GPU 时间跨度，单位为毫秒。按帧号与 CPU 数据匹配，不能直接相加。查询不可用时两个值为 -1。多次读取保留最近一次 GPU 结果，直到下一帧开始。同步读回可能在两个时间戳之间引入空闲时间。

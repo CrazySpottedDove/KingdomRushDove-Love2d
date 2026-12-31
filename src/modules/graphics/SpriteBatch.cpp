@@ -19,6 +19,7 @@
  **/
 
 #include "common/config.h"
+#include "RenderProfile.h"
 #include "SpriteBatch.h"
 
 // LOVE
@@ -252,6 +253,7 @@ int SpriteBatch::add(const Matrix4 &m, int index /*= -1*/)
 
 int SpriteBatch::add(Quad *quad, const Matrix4 &m, int index /*= -1*/)
 {
+	DOVE_RENDER_SCOPE(sprite);
 	if (vertex_format == CommonFormat::XYf_STPf_RGBAub)
 		return addLayer(quad->getLayer(), quad, m, index);
 
@@ -296,6 +298,7 @@ static void checkSpriteTexture(Texture *tex)
 
 int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
 {
+	DOVE_RENDER_SCOPE(sprite);
 	return addTexture(tex, quad, m, index, color);
 }
 
@@ -455,6 +458,7 @@ static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const Spri
 
 void SpriteBatch::addBuffer(const void *data, int count)
 {
+	DOVE_RENDER_SCOPE(sprite);
 	static_assert(sizeof(SpriteCommand) == 56, "Unexpected sprite command layout.");
 	if (!multi)
 		throw love::Exception("addBuffer requires a multi-texture SpriteBatch.");
@@ -620,6 +624,7 @@ void SpriteBatch::drawBuffer(const void *data, int count)
 template <typename ReadCommand>
 void SpriteBatch::drawCommands(int count, const ReadCommand &read)
 {
+	DOVE_RENDER_SCOPE(sprite);
 	if (!multi || next != 0 || !attached_attributes.empty() || range_count > 0)
 		throw love::Exception("drawBuffer requires an empty multi-texture SpriteBatch without attributes or a draw range.");
 	if (count < 0 || (size_t) count > INT_MAX / (4 * sizeof(XYf_STPf_RGBAub)))
@@ -973,6 +978,7 @@ void SpriteBatch::updateVertexAttributes(Graphics *gfx)
 
 void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
 {
+	DOVE_RENDER_SCOPE(sprite);
 	const int end = start + count;
 	if (gfx->isRenderTargetActive())
 	{

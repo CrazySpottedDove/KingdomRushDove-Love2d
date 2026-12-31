@@ -18,6 +18,7 @@
 * 3. This notice may not be removed or altered from any source distribution.
 **/
 #include "common/config.h"
+#include "RenderProfile.h"
 #include "Font.h"
 #include "font/GlyphData.h"
 
@@ -372,6 +373,7 @@ float Font::getHeight() const
 
 std::vector<Font::DrawCommand> Font::generateVertices(const love::font::ColoredCodepoints &codepoints, Range range, const Colorf &constantcolor, std::vector<GlyphVertex> &vertices, float extra_spacing, Vector2 offset, love::font::TextShaper::TextInfo *info)
 {
+	DOVE_RENDER_SCOPE(textLayout);
 	std::vector<love::font::TextShaper::GlyphPosition> glyphpositions;
 	std::vector<love::font::IndexedColor> colors;
 	shaper->computeGlyphPositions(codepoints, range, offset, extra_spacing, &glyphpositions, &colors, info);
@@ -466,6 +468,7 @@ std::vector<Font::DrawCommand> Font::generateVertices(const love::font::ColoredC
 
 std::vector<Font::DrawCommand> Font::generateVerticesFormatted(const love::font::ColoredCodepoints &text, const Colorf &constantcolor, float wrap, AlignMode align, std::vector<GlyphVertex> &vertices, love::font::TextShaper::TextInfo *info)
 {
+	DOVE_RENDER_SCOPE(textLayout);
 	wrap = std::max(wrap, 0.0f);
 
 	uint32 cacheid = textureCacheID;
@@ -567,6 +570,7 @@ std::vector<Font::DrawCommand> Font::generateVerticesFormatted(const love::font:
 
 void Font::printv(graphics::Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices, const Color32 *tint)
 {
+	DOVE_RENDER_SCOPE(textVertices);
 	if (vertices.empty() || drawcommands.empty())
 		return;
 

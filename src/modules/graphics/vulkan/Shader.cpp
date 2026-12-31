@@ -19,6 +19,7 @@
  **/
 
 #include "graphics/vertex.h"
+#include "../RenderProfile.h"
 #include "Shader.h"
 #include "Graphics.h"
 #include "common/Range.h"
@@ -371,6 +372,7 @@ void Shader::newFrame(uint64 graphicsFrameIndex)
 
 void Shader::cmdPushDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint bindPoint)
 {
+	DOVE_RENDER_SCOPE(descriptors);
 	bool useLocalUniformOffset = false;
 	uint32 localUniformOffset = 0;
 
@@ -431,6 +433,7 @@ void Shader::cmdPushDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBind
 		for (auto &write : descriptorWrites)
 			write.dstSet = currentDescriptorSet;
 
+		DOVE_RENDER_SCOPE(descriptorWrites);
 		vkUpdateDescriptorSets(device, descriptorWrites.size(), descriptorWrites.data(), 0, nullptr);
 		resourceDescriptorsDirty = false;
 	}

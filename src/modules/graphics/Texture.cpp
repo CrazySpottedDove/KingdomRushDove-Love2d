@@ -20,6 +20,7 @@
 
 // LOVE
 #include "common/config.h"
+#include "RenderProfile.h"
 #include "Texture.h"
 #include "Graphics.h"
 
@@ -498,6 +499,7 @@ void Texture::draw(Graphics *gfx, const Matrix4 &m)
 
 void Texture::draw(Graphics *gfx, Quad *q, const Matrix4 &localTransform)
 {
+	DOVE_RENDER_SCOPE(texture);
 	if (texType == TEXTURE_2D_ARRAY)
 	{
 		drawLayer(gfx, q->getLayer(), q, localTransform);
@@ -554,6 +556,7 @@ void Texture::drawLayer(Graphics *gfx, int layer, const Matrix4 &m)
 
 void Texture::drawLayer(Graphics *gfx, int layer, Quad *q, const Matrix4 &m)
 {
+	DOVE_RENDER_SCOPE(texture);
 	if (!readable)
 		throw love::Exception("Textures with non-readable formats cannot be drawn.");
 

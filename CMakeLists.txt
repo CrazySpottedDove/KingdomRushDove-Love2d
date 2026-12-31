@@ -28,6 +28,10 @@ cmake_minimum_required(VERSION 3.19)
 project(love)
 
 option(DOVE_PLAYER "Optimize the Dove player runtime for distribution" OFF)
+option(DOVE_PROFILE_RENDER "Enable graphics CPU counters and Vulkan timestamps" OFF)
+if(DOVE_PROFILE_RENDER)
+	add_compile_definitions(DOVE_PROFILE_RENDER)
+endif()
 option(DOVE_PROFILE_STARTUP "Enable Windows startup timing in a profiling build" OFF)
 if(WIN32 AND DOVE_PROFILE_STARTUP)
 	set_property(SOURCE src/love.cpp src/modules/love/love.cpp src/modules/window/sdl/Window.cpp

@@ -19,6 +19,7 @@
  **/
 
 #include "common/config.h"
+#include "RenderProfile.h"
 #include "wrap_Graphics.h"
 #include "Texture.h"
 #include "image/ImageData.h"
@@ -3217,6 +3218,52 @@ int w_getSystemLimits(lua_State *L)
 	return 1;
 }
 
+#ifdef DOVE_PROFILE_RENDER
+static int w_getRenderProfile(lua_State *L)
+{
+	if (lua_istable(L, 1))
+		lua_pushvalue(L, 1);
+	else
+		lua_newtable(L);
+
+	auto set = [L](const char *name, double value)
+	{
+		lua_pushnumber(L, value);
+		lua_setfield(L, -2, name);
+	};
+
+	auto counter = [&](const char *name, const char *calls, RenderProfile::Counter &c)
+	{
+		set(name, std::chrono::duration<double, std::milli>(c.time).count());
+		set(calls, (double) c.calls);
+		c = {};
+	};
+
+#define DOVE_COUNTER(name) counter(#name, #name "Calls", renderProfile.name)
+	DOVE_COUNTER(sprite);
+	DOVE_COUNTER(upload);
+	DOVE_COUNTER(texture);
+	DOVE_COUNTER(textLayout);
+	DOVE_COUNTER(textVertices);
+	DOVE_COUNTER(batch);
+	DOVE_COUNTER(slots);
+	DOVE_COUNTER(flush);
+	DOVE_COUNTER(record);
+	DOVE_COUNTER(descriptors);
+	DOVE_COUNTER(descriptorWrites);
+	DOVE_COUNTER(submit);
+	DOVE_COUNTER(present);
+	DOVE_COUNTER(wait);
+	DOVE_COUNTER(acquire);
+#undef DOVE_COUNTER
+
+	set("frame", renderProfile.frame);
+	set("gpuFrame", renderProfile.gpuFrame);
+	set("gpu", renderProfile.gpu);
+	return 1;
+}
+#endif
+
 int w_getStats(lua_State *L)
 {
 	Graphics::Stats stats = instance()->getStats();
@@ -4197,6 +4244,9 @@ static const luaL_Reg functions[] =
 	{ "getRendererInfo", w_getRendererInfo },
 	{ "getSystemLimits", w_getSystemLimits },
 	{ "getTextureTypes", w_getTextureTypes },
+#ifdef DOVE_PROFILE_RENDER
+	{ "getRenderProfile", w_getRenderProfile },
+#endif
 	{ "getStats", w_getStats },
 
 	{ "captureScreenshot", w_captureScreenshot },

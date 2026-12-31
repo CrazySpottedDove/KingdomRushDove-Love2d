@@ -19,6 +19,7 @@
  **/
 
 #include "modules/love/love.h"
+#include "../RenderProfile.h"
 #include "common/Exception.h"
 #include "common/pixelformat.h"
 #include "common/version.h"
@@ -465,6 +466,14 @@ StrongRef<image::ImageData> Graphics::submitGpuCommands(SubmitMode submitMode)
 		}
 	}
 
+#ifdef DOVE_PROFILE_RENDER
+	if (timestampPool && submitMode == SUBMIT_PRESENT)
+	{
+		uint32_t last = (uint32_t) currentFrame * 2 + 1;
+		vkCmdWriteTimestamp(commandBuffers[currentFrame], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool, last);
+		timestampFrames[currentFrame] = (double) realFrameIndex;
+	}
+#endif
 	endRecordingGraphicsCommands();
 
 	std::array<VkCommandBuffer, 1> submitCommandbuffers = { commandBuffers.at(currentFrame) };
@@ -501,7 +510,7 @@ StrongRef<image::ImageData> Graphics::submitGpuCommands(SubmitMode submitMode)
 		fence = inFlightFences[currentFrame];
 	}
 
-	VkResult result = vkQueueSubmit(graphicsQueue, 1, &submitInfo, fence);
+	VkResult result = DOVE_RENDER_CALL(submit, vkQueueSubmit(graphicsQueue, 1, &submitInfo, fence));
 	if (result != VK_SUCCESS)
 		throw love::Exception("Failed to submit Vulkan draw command buffer: %s", Vulkan::getErrorString(result));
 	
@@ -509,7 +518,7 @@ StrongRef<image::ImageData> Graphics::submitGpuCommands(SubmitMode submitMode)
 
 	if (submitMode == SUBMIT_NOPRESENT || submitMode == SUBMIT_RESTART || screenshotBuffer != VK_NULL_HANDLE)
 	{
-		vkQueueWaitIdle(graphicsQueue);
+		DOVE_RENDER_CALL(wait, vkQueueWaitIdle(graphicsQueue));
 
 		for (auto &callbacks : readbackCallbacks)
 		{
@@ -600,7 +609,7 @@ void Graphics::present(void *screenshotCallbackdata)
 		presentInfo.pSwapchains = &swapChain;
 		presentInfo.pImageIndices = &imageIndex;
 
-		result = vkQueuePresentKHR(presentQueue, &presentInfo);
+		result = DOVE_RENDER_CALL(present, vkQueuePresentKHR(presentQueue, &presentInfo));
 	}
 	else
 	{
@@ -953,6 +962,7 @@ Graphics::RendererInfo Graphics::getRendererInfo() const
 
 void Graphics::draw(const DrawCommand &cmd)
 {
+	DOVE_RENDER_SCOPE(record);
 	prepareDraw(cmd.attributesID, *cmd.buffers, cmd.texture, cmd.primitiveType, cmd.cullMode);
 
 	VkAccessFlags dstAccessMask = 0;
@@ -985,6 +995,7 @@ void Graphics::draw(const DrawCommand &cmd)
 
 void Graphics::draw(const DrawIndexedCommand &cmd)
 {
+	DOVE_RENDER_SCOPE(record);
 	prepareDraw(cmd.attributesID, *cmd.buffers, cmd.texture, cmd.primitiveType, cmd.cullMode);
 
 	VkAccessFlags dstAccessMask = 0;
@@ -1024,6 +1035,7 @@ void Graphics::draw(const DrawIndexedCommand &cmd)
 
 void Graphics::drawQuads(int start, int count, VertexAttributesID attributesID, const BufferBindings &buffers, graphics::Texture *texture)
 {
+	DOVE_RENDER_SCOPE(record);
 	const int MAX_VERTICES_PER_DRAW = LOVE_UINT16_MAX;
 	const int MAX_QUADS_PER_DRAW = MAX_VERTICES_PER_DRAW / 4;
 
@@ -1449,7 +1461,7 @@ void Graphics::beginSwapChainFrame()
 	{
 		while (true)
 		{
-			VkResult result = vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, imageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
+			VkResult result = DOVE_RENDER_CALL(acquire, vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, imageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex));
 			if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR)
 			{
 				swapChainRequestFlags |= SWAP_CHAIN_REQUEST_RECREATE;
@@ -1478,6 +1490,14 @@ void Graphics::beginSwapChainFrame()
 	vkResetFences(device, 1, &inFlightFences.at(currentFrame));
 
 	startRecordingGraphicsCommands();
+#ifdef DOVE_PROFILE_RENDER
+	if (timestampPool)
+	{
+		uint32_t first = (uint32_t) currentFrame * 2;
+		vkCmdResetQueryPool(commandBuffers[currentFrame], timestampPool, first, 2);
+		vkCmdWriteTimestamp(commandBuffers[currentFrame], VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestampPool, first);
+	}
+#endif
 
 	if (!swapChainImages.empty())
 	{
@@ -1513,7 +1533,26 @@ void Graphics::beginSwapChainFrame()
 
 void Graphics::beginFrame()
 {
-	vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+	DOVE_RENDER_CALL(wait, vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX));
+#ifdef DOVE_PROFILE_RENDER
+	renderProfile.frame = (double) realFrameIndex;
+	renderProfile.gpuFrame = -1;
+	renderProfile.gpu = -1;
+	if (timestampPool && timestampFrames[currentFrame] >= 0)
+	{
+		uint64_t ticks[2];
+		uint32_t first = (uint32_t) currentFrame * 2;
+		if (vkGetQueryPoolResults(device, timestampPool, first, 2, sizeof(ticks), ticks,
+		                          sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+		{
+			uint64_t mask = UINT64_MAX >> (64 - queueFamilies.timestampBits);
+			uint64_t duration = (ticks[1] - ticks[0]) & mask;
+			renderProfile.gpu = (double) duration * deviceProperties.limits.timestampPeriod / 1e6;
+			renderProfile.gpuFrame = timestampFrames[currentFrame];
+		}
+		timestampFrames[currentFrame] = -1;
+	}
+#endif
 
 	// Recycle a slice only after all draws referencing it have finished.
 	if (spriteStream)
@@ -1876,7 +1915,12 @@ QueueFamilyIndices Graphics::findQueueFamilies(VkPhysicalDevice device)
 	for (const auto &queueFamily : families)
 	{
 		if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && (queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT))
+		{
 			indices.graphicsFamily = i;
+#ifdef DOVE_PROFILE_RENDER
+			indices.timestampBits = queueFamily.timestampValidBits;
+#endif
+		}
 
 		if (surface != VK_NULL_HANDLE)
 		{
@@ -3542,6 +3586,18 @@ void Graphics::createSyncObjects()
 {
 	imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
 	inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+#ifdef DOVE_PROFILE_RENDER
+	timestampFrames.assign(MAX_FRAMES_IN_FLIGHT, -1);
+	if (queueFamilies.timestampBits)
+	{
+		VkQueryPoolCreateInfo info{};
+		info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+		info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+		info.queryCount = 2 * MAX_FRAMES_IN_FLIGHT;
+		if (vkCreateQueryPool(device, &info, nullptr, &timestampPool) != VK_SUCCESS)
+			timestampPool = VK_NULL_HANDLE;
+	}
+#endif
 
 	VkSemaphoreCreateInfo semaphoreInfo{};
 	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -3623,6 +3679,11 @@ void Graphics::cleanup()
 
 	if (device != VK_NULL_HANDLE)
 	{
+#ifdef DOVE_PROFILE_RENDER
+		if (timestampPool)
+			vkDestroyQueryPool(device, timestampPool, nullptr);
+		timestampPool = VK_NULL_HANDLE;
+#endif
 		vkDestroyDevice(device, nullptr);
 		device = VK_NULL_HANDLE;
 	}

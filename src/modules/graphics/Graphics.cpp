@@ -20,6 +20,7 @@
 
 // LOVE
 #include "Graphics.h"
+#include "RenderProfile.h"
 #include "Buffer.h"
 #include "math/MathModule.h"
 #include "data/DataModule.h"
@@ -2018,6 +2019,7 @@ StreamBuffer *Graphics::getSpriteStream(size_t bytes)
 
 uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings)
 {
+	DOVE_RENDER_SCOPE(upload);
 	auto stream = getSpriteStream(bytes);
 	auto map = stream->map(bytes);
 	memcpy(map.data, data, bytes);
@@ -2028,6 +2030,7 @@ uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBind
 
 Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawCommand &cmd)
 {
+	DOVE_RENDER_SCOPE(batch);
 	BatchedDrawState &state = batchedDrawState;
 
 	bool shouldflush = false;
@@ -2050,6 +2053,7 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 	{
 		if (cmd.batchTextures && autoBatchSupported && state.vertexCount > 0)
 		{
+			DOVE_RENDER_SCOPE(slots);
 			if (!multiSpriteShader)
 			{
 				try
@@ -2208,6 +2212,8 @@ void Graphics::flushBatchedDraws()
 
 	if ((sbstate.vertexCount == 0 && sbstate.indexCount == 0) || sbstate.flushing)
 		return;
+
+	DOVE_RENDER_SCOPE(flush);
 
 	VertexAttributes attributes;
 	BufferBindings buffers;
