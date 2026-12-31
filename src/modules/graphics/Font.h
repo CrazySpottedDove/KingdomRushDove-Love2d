@@ -23,6 +23,7 @@
 // STD
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <stddef.h>
 
@@ -87,6 +88,7 @@ public:
 	 * Draws the specified text.
 	 **/
 	void print(graphics::Graphics *gfx, const std::vector<love::font::ColoredString> &text, const Matrix4 &m, const Colorf &constantColor);
+	void drawLabel(Graphics *gfx, std::string_view text, float wrap, AlignMode align, const Matrix4 &m, float outline = 0, float outlineAlpha = 1);
 	void printf(graphics::Graphics *gfx, const std::vector<love::font::ColoredString> &text, float wrap, AlignMode align, const Matrix4 &m, const Colorf &constantColor);
 
 	/**
@@ -182,7 +184,7 @@ private:
 	love::font::GlyphData *getRasterizerGlyphData(love::font::TextShaper::GlyphIndex glyphindex, float &dpiscale);
 	const Glyph &addGlyph(love::font::TextShaper::GlyphIndex glyphindex);
 	const Glyph &findGlyph(love::font::TextShaper::GlyphIndex glyphindex);
-	void printv(Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices);
+	void printv(Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices, const Color32 *tint = nullptr);
 
 	struct Label
 	{

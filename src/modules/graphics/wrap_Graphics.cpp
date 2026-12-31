@@ -3446,10 +3446,37 @@ int w_print(lua_State *L)
 	return 0;
 }
 
+int w_drawLabel(lua_State *L)
+{
+	size_t length = 0;
+	const char *text = luaL_checklstring(L, 1, &length);
+	float x = luax_checkfloat(L, 2);
+	float y = luax_checkfloat(L, 3);
+	float wrap = luax_checkfloat(L, 4);
+	Font::AlignMode align = Font::ALIGN_LEFT;
+	const char *name = luaL_optstring(L, 5, "left");
+	if (!Font::getConstant(name, align))
+		return luax_enumerror(L, "alignment", Font::getConstants(align), name);
+
+	float scale = (float) luaL_optnumber(L, 6, 1);
+	float outline = (float) luaL_optnumber(L, 7, 0);
+	float alpha = (float) luaL_optnumber(L, 8, 1);
+	luax_catchexcept(L, [&]() {
+		if (Font *font = instance()->getFont())
+			font->drawLabel(instance(), {text, length}, wrap, align, Matrix4(scale, 0, 0, scale, x, y), outline, alpha);
+	});
+	return 0;
+}
+
 int w_printf(lua_State *L)
 {
 	std::vector<love::font::ColoredString> str;
-	luax_checkcoloredstring(L, 1, str);
+	size_t length = 0;
+	const char *text = nullptr;
+	if (lua_istable(L, 1))
+		luax_checkcoloredstring(L, 1, str);
+	else
+		text = luaL_checklstring(L, 1, &length);
 
 	Font *font = nullptr;
 	int startidx = 2;
@@ -3493,7 +3520,16 @@ int w_printf(lua_State *L)
 	if (astr != nullptr && !Font::getConstant(astr, align))
 		return luax_enumerror(L, "alignment", Font::getConstants(align), astr);
 
-	if (font != nullptr)
+	if (text)
+	{
+		luax_catchexcept(L, [&]() {
+			if (!font)
+				font = instance()->getFont();
+			if (font)
+				font->drawLabel(instance(), {text, length}, wrap, align, m);
+		});
+	}
+	else if (font != nullptr)
 		luax_catchexcept(L, [&](){ instance()->printf(str, font, wrap, align, m); });
 	else
 		luax_catchexcept(L, [&](){ instance()->printf(str, wrap, align, m); });
@@ -4174,6 +4210,7 @@ static const luaL_Reg functions[] =
 
 	{ "print", w_print },
 	{ "printf", w_printf },
+	{ "drawLabel", w_drawLabel },
 
 	{ "dispatchThreadgroups", w_dispatchThreadgroups },
 	{ "dispatchIndirect", w_dispatchIndirect },

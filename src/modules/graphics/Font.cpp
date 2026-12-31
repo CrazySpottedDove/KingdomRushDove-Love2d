@@ -565,7 +565,7 @@ std::vector<Font::DrawCommand> Font::generateVerticesFormatted(const love::font:
 	return drawcommands;
 }
 
-void Font::printv(graphics::Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices)
+void Font::printv(graphics::Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices, const Color32 *tint)
 {
 	if (vertices.empty() || drawcommands.empty())
 		return;
@@ -583,8 +583,14 @@ void Font::printv(graphics::Graphics *gfx, const Matrix4 &t, const std::vector<D
 		Graphics::BatchedVertexData data = gfx->requestBatchedDraw(streamcmd);
 		GlyphVertex *vertexdata = (GlyphVertex *) data.stream[0];
 
-		memcpy(vertexdata, &vertices[cmd.startvertex], sizeof(GlyphVertex) * cmd.vertexcount);
-		m.transformXY(vertexdata, &vertices[cmd.startvertex], cmd.vertexcount);
+		const auto *src = vertices.data() + cmd.startvertex;
+		for (int i = 0; i < cmd.vertexcount; ++i)
+		{
+			m.transformXY(vertexdata + i, src + i, 1);
+			vertexdata[i].s = src[i].s;
+			vertexdata[i].t = src[i].t;
+			vertexdata[i].color = tint ? *tint : src[i].color;
+		}
 	}
 }
 
@@ -601,47 +607,73 @@ void Font::print(graphics::Graphics *gfx, const std::vector<love::font::ColoredS
 
 void Font::printf(graphics::Graphics *gfx, const std::vector<love::font::ColoredString> &text, float wrap, AlignMode align, const Matrix4 &m, const Colorf &constantcolor)
 {
-	// Cache local geometry only. Shadows and fades reuse the same layout, and
-	// printv still applies the current transform and participates in batching.
+	love::font::ColoredCodepoints codepoints;
+	love::font::getCodepointsFromString(text, codepoints);
+	std::vector<GlyphVertex> vertices;
+	auto commands = generateVerticesFormatted(codepoints, constantcolor, wrap, align, vertices);
+	printv(gfx, m, commands, vertices);
+}
+
+void Font::drawLabel(Graphics *gfx, std::string_view text, float wrap, AlignMode align, const Matrix4 &m, float outline, float outlineAlpha)
+{
+	// Layout is local to the font. Recolor in the stream, never in cached vertices.
 	constexpr size_t maxLabels = 8;
-	bool cacheable = text.size() == 1 && text[0].str.size() <= 96 && text[0].color == Colorf(1, 1, 1, 1);
+	const bool cacheable = text.size() <= 96;
+	const Label *label = nullptr;
 	if (cacheable)
 	{
-		for (auto &label : labels)
+		for (const auto &item : labels)
 		{
-			if (label.cacheID != textureCacheID || label.wrap != wrap || label.align != align
-				|| label.lineHeight != getLineHeight() || label.text != text[0].str)
-				continue;
-
-			Color32 color = toColor32(constantcolor);
-			if (!label.vertices.empty() && label.vertices.front().color != color)
+			if (item.cacheID == textureCacheID && item.wrap == wrap && item.align == align
+				&& item.lineHeight == getLineHeight() && item.text == text)
 			{
-				for (auto &vertex : label.vertices)
-					vertex.color = color;
+				label = &item;
+				break;
 			}
-			return printv(gfx, m, label.commands, label.vertices);
 		}
 	}
 
-	love::font::ColoredCodepoints codepoints;
-	love::font::getCodepointsFromString(text, codepoints);
-
-	std::vector<GlyphVertex> vertices;
-	std::vector<DrawCommand> drawcommands = generateVerticesFormatted(codepoints, constantcolor, wrap, align, vertices);
-
-	printv(gfx, m, drawcommands, vertices);
-
-	if (cacheable)
+	Label fresh;
+	if (!label)
 	{
-		Label label = {text[0].str, wrap, getLineHeight(), align, textureCacheID, std::move(drawcommands), std::move(vertices)};
-		if (labels.size() < maxLabels)
-			labels.push_back(std::move(label));
+		fresh.text.assign(text);
+		love::font::ColoredCodepoints codepoints;
+		love::font::getCodepointsFromString(fresh.text, codepoints.cps);
+		fresh.commands = generateVerticesFormatted(codepoints, Colorf(1, 1, 1, 1), wrap, align, fresh.vertices);
+		fresh.cacheID = textureCacheID;
+		fresh.lineHeight = getLineHeight();
+		fresh.wrap = wrap;
+		fresh.align = align;
+
+		if (!cacheable)
+			label = &fresh;
+		else if (labels.size() < maxLabels)
+			label = &labels.emplace_back(std::move(fresh));
 		else
 		{
-			labels[nextLabel] = std::move(label);
+			labels[nextLabel] = std::move(fresh);
+			label = &labels[nextLabel];
 			nextLabel = (nextLabel + 1) % maxLabels;
 		}
 	}
+
+	if (outline > 0)
+	{
+		Color32 shadow = toColor32(Colorf(0, 0, 0, std::clamp(outlineAlpha, 0.0f, 1.0f)));
+		const float *e = m.getElements();
+		auto offset = [&](float dx, float dy)
+		{
+			Matrix4 t(e[0], e[1], e[4], e[5], e[12] + dx, e[13] + dy);
+			printv(gfx, t, label->commands, label->vertices, &shadow);
+		};
+		offset(outline, 0);
+		offset(-outline, 0);
+		offset(0, outline);
+		offset(0, -outline);
+	}
+
+	Color32 color = toColor32(gfx->getColor());
+	printv(gfx, m, label->commands, label->vertices, &color);
 }
 
 float Font::getWidth(const std::string &str)

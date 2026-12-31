@@ -515,7 +515,9 @@ void Texture::draw(Graphics *gfx, Quad *q, const Matrix4 &localTransform)
 
 	Graphics::BatchedDrawCommand cmd;
 	cmd.formats[0] = getSinglePositionFormat(is2D);
-	cmd.formats[1] = CommonFormat::STf_RGBAub;
+	cmd.batchTextures = is2D && texType == TEXTURE_2D && !gfx->getShader()
+		&& !isPixelFormatInteger(format) && !samplerState.depthSampleMode.hasValue;
+	cmd.formats[1] = cmd.batchTextures ? CommonFormat::STPf_RGBAub : CommonFormat::STf_RGBAub;
 	cmd.indexMode = TRIANGLEINDEX_QUADS;
 	cmd.vertexCount = 4;
 	cmd.texture = this;
@@ -530,15 +532,18 @@ void Texture::draw(Graphics *gfx, Quad *q, const Matrix4 &localTransform)
 		t.transformXY0((Vector3 *) data.stream[0], q->getVertexPositions(), 4);
 
 	const Vector2 *texcoords = q->getVertexTexCoords();
-	STf_RGBAub *vertexdata = (STf_RGBAub *) data.stream[1];
-
 	Color32 c = toColor32(gfx->getColor());
-
-	for (int i = 0; i < 4; i++)
+	if (cmd.batchTextures)
 	{
-		vertexdata[i].s = texcoords[i].x;
-		vertexdata[i].t = texcoords[i].y;
-		vertexdata[i].color = c;
+		auto vertices = (STPf_RGBAub *) data.stream[1];
+		for (int i = 0; i < 4; i++)
+			vertices[i] = {texcoords[i].x, texcoords[i].y, (float) data.textureSlot, c};
+	}
+	else
+	{
+		auto vertices = (STf_RGBAub *) data.stream[1];
+		for (int i = 0; i < 4; i++)
+			vertices[i] = {texcoords[i].x, texcoords[i].y, c};
 	}
 }
 

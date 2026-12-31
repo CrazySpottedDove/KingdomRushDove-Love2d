@@ -63,17 +63,25 @@ void Polyline::render(const Vector2 *coords, size_t count, size_t size_hint, flo
 	float segmentLength = segment.getLength();
 	Vector2 segmentNormal = segment.getNormal(halfwidth / segmentLength);
 
-	Vector2 pointA, pointB(coords[0]);
-	for (size_t i = 0; i + 1 < count; i++)
+	if (count == 2 && triangle_mode == TRIANGLEINDEX_STRIP && segmentLength > 0)
 	{
+		anchors.assign({coords[0], coords[0], coords[1], coords[1]});
+		normals.assign({segmentNormal, -segmentNormal, segmentNormal, -segmentNormal});
+	}
+	else
+	{
+		Vector2 pointA, pointB(coords[0]);
+		for (size_t i = 0; i + 1 < count; i++)
+		{
+			pointA = pointB;
+			pointB = coords[i + 1];
+			renderEdge(anchors, normals, segment, segmentLength, segmentNormal, pointA, pointB, halfwidth);
+		}
+
 		pointA = pointB;
-		pointB = coords[i + 1];
+		pointB = is_looping ? coords[1] : pointB + segment;
 		renderEdge(anchors, normals, segment, segmentLength, segmentNormal, pointA, pointB, halfwidth);
 	}
-
-	pointA = pointB;
-	pointB = is_looping ? coords[1] : pointB + segment;
-	renderEdge(anchors, normals, segment, segmentLength, segmentNormal, pointA, pointB, halfwidth);
 
 	vertex_count = normals.size();
 
@@ -91,8 +99,9 @@ void Polyline::render(const Vector2 *coords, size_t count, size_t size_hint, flo
 			extra_vertices = 2;
 	}
 
-	// Use a single linear array for both the regular and overdraw vertices.
-	vertices = new Vector2[vertex_count + extra_vertices + overdraw_vertex_count];
+	// Graphics::polyline draws immediately, before the next render reuses anchors.
+	anchors.resize(vertex_count + extra_vertices + overdraw_vertex_count);
+	vertices = anchors.data();
 
 	for (size_t i = 0; i < vertex_count; ++i)
 		vertices[i] = anchors[i] + normals[i];
@@ -432,12 +441,6 @@ void NoneJoinPolyline::render_overdraw(const std::vector<Vector2> &/*normals*/, 
 		overdraw[k+14] = vertices[i+2] - s + t;
 		overdraw[k+15] = vertices[i+0] + s + t;
 	}
-}
-
-Polyline::~Polyline()
-{
-	if (vertices)
-		delete[] vertices;
 }
 
 void Polyline::draw(love::graphics::Graphics *gfx)

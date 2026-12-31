@@ -348,13 +348,16 @@ love::graphics::SpriteBatch *Graphics::newSpriteBatch(Texture *texture, int size
 	return new SpriteBatch(this, texture, size, usage);
 }
 
-SpriteBatch *Graphics::newMultiSpriteBatch(int size, BufferDataUsage usage)
+Shader *Graphics::getMultiSpriteShader()
 {
-	// Compile on demand so ordinary SpriteBatches do not depend on this shader.
 	if (!multiSpriteShader)
 		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode()}, {}), Acquire::NORETAIN);
+	return multiSpriteShader;
+}
 
-	return new SpriteBatch(this, nullptr, size, usage, multiSpriteShader);
+SpriteBatch *Graphics::newMultiSpriteBatch(int size, BufferDataUsage usage)
+{
+	return new SpriteBatch(this, nullptr, size, usage, getMultiSpriteShader());
 }
 
 love::graphics::ParticleSystem *Graphics::newParticleSystem(Texture *texture, int size)
@@ -702,6 +705,7 @@ Buffer *Graphics::getDefaultStorageBuffer()
 void Graphics::releaseDefaultResources()
 {
 	multiSpriteShader.set(nullptr);
+	autoBatchSupported = true;
 
 	for (int type = 0; type < TEXTURE_MAX_ENUM; type++)
 	{
@@ -2033,10 +2037,38 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 	if (cmd.primitiveMode != state.primitiveMode
 		|| cmd.formats[0] != state.formats[0] || cmd.formats[1] != state.formats[1]
 		|| indexeddraw != state.indexedDraw
-		|| cmd.texture != state.texture
+		|| cmd.batchTextures != (state.textureCount > 0)
 		|| cmd.standardShaderType != state.standardShaderType)
 	{
 		shouldflush = true;
+	}
+
+	// Keep the default shader for one atlas. Promote only when a different
+	// texture joins the same run. No reordering, even on slot overflow.
+	int slot = 0;
+	if (!shouldflush && cmd.texture != state.texture)
+	{
+		if (cmd.batchTextures && autoBatchSupported && state.vertexCount > 0)
+		{
+			if (!multiSpriteShader)
+			{
+				try
+				{
+					getMultiSpriteShader();
+				}
+				catch (love::Exception &)
+				{
+					// A driver unable to link the sampler array can still draw individually.
+					autoBatchSupported = false;
+				}
+			}
+			slot = 1;
+			while (slot < state.textureCount && state.extraTextures[slot - 1] != cmd.texture)
+				++slot;
+			shouldflush = !autoBatchSupported || slot == MAX_SPRITE_TEXTURES;
+		}
+		else
+			shouldflush = true;
 	}
 
 	int totalvertices = state.vertexCount + cmd.vertexCount;
@@ -2093,12 +2125,14 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 		state.indexedDraw = indexeddraw;
 		state.formats[0] = cmd.formats[0];
 		state.formats[1] = cmd.formats[1];
-		state.texture = cmd.texture;
 		state.standardShaderType = cmd.standardShaderType;
 	}
 
 	if (state.vertexCount == 0)
 	{
+		slot = 0;
+		state.texture = cmd.texture;
+		state.textureCount = cmd.batchTextures ? 1 : 0;
 		if (Shader::isDefaultActive())
 			Shader::attachDefault(state.standardShaderType);
 
@@ -2136,6 +2170,15 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 	}
 
 	BatchedVertexData d;
+	if (slot > 0)
+	{
+		if (slot == state.textureCount)
+		{
+			state.extraTextures[slot - 1] = cmd.texture;
+			++state.textureCount;
+		}
+		d.textureSlot = slot;
+	}
 
 	for (int i = 0; i < 2; i++)
 	{
@@ -2214,8 +2257,29 @@ void Graphics::flushBatchedDraws()
 		cmd.indexCount = sbstate.indexCount;
 		cmd.indexType = INDEX_UINT16;
 		cmd.indexBufferOffset = sbstate.indexBuffer->unmap(usedsizes[2]);
-		cmd.texture = getTextureOrDefaultForActiveShader(sbstate.texture);
-		draw(cmd);
+		if (sbstate.textureCount > 1)
+		{
+			Texture *textures[MAX_SPRITE_TEXTURES] = {sbstate.texture.get()};
+			for (int i = 1; i < sbstate.textureCount; i++)
+				textures[i] = sbstate.extraTextures[i - 1].get();
+
+			const auto *uniform = multiSpriteShader->getUniformInfo("SpriteTextures");
+			multiSpriteShader->sendTextures(uniform, textures, sbstate.textureCount);
+			multiSpriteShader->attach();
+			cmd.texture = getTextureOrDefaultForActiveShader(nullptr);
+			draw(cmd);
+			Shader::attachDefault(Shader::STANDARD_DEFAULT);
+
+			Texture *empty[MAX_SPRITE_TEXTURES] = {};
+			multiSpriteShader->sendTextures(uniform, empty, sbstate.textureCount);
+			for (int i = 1; i < sbstate.textureCount; i++)
+				sbstate.extraTextures[i - 1].set(nullptr);
+		}
+		else
+		{
+			cmd.texture = getTextureOrDefaultForActiveShader(sbstate.texture);
+			draw(cmd);
+		}
 
 		sbstate.indexBufferMap = StreamBuffer::MapInfo();
 	}
@@ -2243,6 +2307,8 @@ void Graphics::flushBatchedDraws()
 	if (attributes.isEnabled(ATTRIB_COLOR))
 		setColor(nc);
 
+	sbstate.texture.set(nullptr);
+	sbstate.textureCount = 0;
 	sbstate.vertexCount = 0;
 	sbstate.indexCount = 0;
 	sbstate.flushing = false;
@@ -2549,41 +2615,34 @@ void Graphics::rectangle(DrawMode mode, float x, float y, float w, float h, floa
 
 	points = std::max(points / 4, 1);
 
-	const float half_pi = static_cast<float>(LOVE_M_PI / 2);
-	float angle_shift = half_pi / ((float) points + 1.0f);
-
-	int num_coords = (points + 2) * 4;
+	int stride = points + 2;
+	int num_coords = stride * 4;
 	Vector2 *coords = getScratchBuffer<Vector2>(num_coords + 1);
-	float phi = .0f;
 
-	for (int i = 0; i <= points + 2; ++i, phi += angle_shift)
+	// Keep the same angular increments and rounding as the original four arcs.
+	if ((int) roundedCorners.size() != num_coords)
 	{
-		coords[i].x = x + rx * (1 - cosf(phi));
-		coords[i].y = y + ry * (1 - sinf(phi));
+		roundedCorners.resize(num_coords);
+		const float half_pi = static_cast<float>(LOVE_M_PI / 2);
+		float step = half_pi / (points + 1.0f);
+		for (int corner = 0; corner < 4; ++corner)
+		{
+			float phi = corner * half_pi;
+			for (int i = 0; i < stride; ++i, phi += step)
+			{
+				auto &v = roundedCorners[corner * stride + i];
+				v.x = (corner == 1 || corner == 2) ? 1 + cosf(phi) : 1 - cosf(phi);
+				v.y = corner >= 2 ? 1 + sinf(phi) : 1 - sinf(phi);
+			}
+		}
 	}
-
-	phi = half_pi;
-
-	for (int i = points + 2; i <= 2 * (points + 2); ++i, phi += angle_shift)
+	for (int i = 0; i < stride; ++i)
 	{
-		coords[i].x = x + w - rx * (1 + cosf(phi));
-		coords[i].y = y +     ry * (1 - sinf(phi));
-	}
-
-	phi = 2 * half_pi;
-
-	for (int i = 2 * (points + 2); i <= 3 * (points + 2); ++i, phi += angle_shift)
-	{
-		coords[i].x = x + w - rx * (1 + cosf(phi));
-		coords[i].y = y + h - ry * (1 + sinf(phi));
-	}
-
-	phi = 3 * half_pi;
-
-	for (int i = 3 * (points + 2); i <= 4 * (points + 2); ++i, phi += angle_shift)
-	{
-		coords[i].x = x +     rx * (1 - cosf(phi));
-		coords[i].y = y + h - ry * (1 + sinf(phi));
+		const auto *v = roundedCorners.data() + i;
+		coords[i] = Vector2(x + rx * v[0].x, y + ry * v[0].y);
+		coords[i + stride] = Vector2(x + w - rx * v[stride].x, y + ry * v[stride].y);
+		coords[i + stride * 2] = Vector2(x + w - rx * v[stride * 2].x, y + h - ry * v[stride * 2].y);
+		coords[i + stride * 3] = Vector2(x + rx * v[stride * 3].x, y + h - ry * v[stride * 3].y);
 	}
 
 	coords[num_coords] = coords[0];
@@ -2593,6 +2652,9 @@ void Graphics::rectangle(DrawMode mode, float x, float y, float w, float h, floa
 
 void Graphics::rectangle(DrawMode mode, float x, float y, float w, float h, float rx, float ry)
 {
+	if (rx <= 0 || ry <= 0)
+		return rectangle(mode, x, y, w, h);
+
 	int points = calculateEllipsePoints(std::min(rx, std::abs(w/2)), std::min(ry, std::abs(h/2)));
 	rectangle(mode, x, y, w, h, rx, ry, points);
 }

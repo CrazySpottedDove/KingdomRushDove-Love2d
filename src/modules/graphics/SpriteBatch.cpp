@@ -44,9 +44,6 @@ namespace graphics
 
 love::Type SpriteBatch::type("SpriteBatch", &Drawable::type);
 
-// Dove extension. Texture lifetimes are independent of the GPU slots.
-static constexpr int MAX_SPRITE_TEXTURES = 8;
-
 struct SpriteBatch::MultiTexture
 {
 	struct Frame

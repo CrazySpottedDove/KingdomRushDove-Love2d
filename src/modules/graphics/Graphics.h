@@ -64,6 +64,7 @@ class Buffer;
 typedef Optional<ColorD> OptionalColorD;
 
 const int MAX_COLOR_RENDER_TARGETS = 8;
+constexpr int MAX_SPRITE_TEXTURES = 8;
 
 enum Renderer
 {
@@ -296,6 +297,7 @@ public:
 		TriangleIndexMode indexMode = TRIANGLEINDEX_NONE;
 		int vertexCount = 0;
 		Texture *texture = nullptr;
+		bool batchTextures = false;
 		Shader::StandardShader standardShaderType = Shader::STANDARD_DEFAULT;
 
 		BatchedDrawCommand()
@@ -308,6 +310,7 @@ public:
 	struct BatchedVertexData
 	{
 		void *stream[2];
+		int textureSlot = 0;
 	};
 
 	class TempTransform
@@ -1013,6 +1016,8 @@ protected:
 		bool indexedDraw = false;
 		CommonFormat formats[2] = {};
 		StrongRef<Texture> texture;
+		StrongRef<Texture> extraTextures[MAX_SPRITE_TEXTURES - 1];
+		int textureCount = 0;
 		Shader::StandardShader standardShaderType = Shader::STANDARD_DEFAULT;
 		int vertexCount = 0;
 		int indexCount = 0;
@@ -1094,6 +1099,8 @@ protected:
 
 	StrongRef<love::graphics::Font> defaultFont;
 	StrongRef<Shader> multiSpriteShader;
+	Shader *getMultiSpriteShader();
+	bool autoBatchSupported = true;
 
 	std::vector<ScreenshotInfo> pendingScreenshotCallbacks;
 	std::vector<StrongRef<GraphicsReadback>> pendingReadbacks;
@@ -1145,6 +1152,7 @@ private:
 	Buffer *defaultStorageBuffer;
 
 	std::vector<uint8> scratchBuffer;
+	std::vector<Vector2> roundedCorners;
 
 	std::unordered_map<std::string, ShaderStage *> cachedShaderStages[SHADERSTAGE_MAX_ENUM];
 

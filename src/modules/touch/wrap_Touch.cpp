@@ -75,6 +75,16 @@ int w_getTouches(lua_State *L)
 	return 1;
 }
 
+int w_getFirstPosition(lua_State *L)
+{
+	const auto &touches = instance()->getTouches();
+	if (touches.empty())
+		return 0;
+	lua_pushnumber(L, touches.front().x);
+	lua_pushnumber(L, touches.front().y);
+	return 2;
+}
+
 int w_getPosition(lua_State *L)
 {
 	int64 id = luax_checktouchid(L, 1);
@@ -128,6 +138,7 @@ int w_isMouse(lua_State *L)
 static const luaL_Reg functions[] =
 {
 	{ "getTouches", w_getTouches },
+	{ "getFirstPosition", w_getFirstPosition },
 	{ "getPosition", w_getPosition },
 	{ "getPressure", w_getPressure },
 	{ "getDeviceType", w_getDeviceType },

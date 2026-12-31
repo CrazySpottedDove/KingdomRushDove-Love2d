@@ -29,6 +29,77 @@ local function render(draw, shader)
 	return G.readbackTexture(canvas):getString(), calls
 end
 
+local function checkAutomaticBatch(textures)
+	local order = {1, 2, 1, 3, 4, 5, 6, 7, 8, 2, 9, 1}
+	local function sprites(separate)
+		for i, id in ipairs(order) do
+			G.draw(textures[id], i * 3, 1)
+			if separate then G.flushBatch() end
+		end
+	end
+	local reference = render(function() sprites(true) end)
+	local actual, calls = render(function() sprites(false) end)
+	assert(actual == reference and calls == 2, "automatic batching changed overlap or slot overflow")
+
+	local function clipped(separate)
+		G.draw(textures[1], 0, 2)
+		if separate then G.flushBatch() end
+		G.draw(textures[2], 1, 2)
+		G.setScissor(2, 3, 3, 4)
+		G.draw(textures[3], 1, 1)
+		if separate then G.flushBatch() end
+		G.draw(textures[2], 3, 0)
+		G.setScissor()
+	end
+	reference = render(function() clipped(true) end)
+	actual, calls = render(function() clipped(false) end)
+	assert(actual == reference and calls == 2, "automatic batch crossed scissor change")
+
+	local shader = G.newShader([[
+		vec4 effect(vec4 color, Image tex, vec2 uv, vec2 pixel) {
+			return Texel(tex, uv).bgra * color + vec4(VaryingTexCoord.z);
+		}
+	]])
+	reference = render(function() sprites(true) end, shader)
+	actual, calls = render(function() sprites(false) end, shader)
+	assert(actual == reference and calls == #order, "custom shader saw automatic texture slots")
+
+	collectgarbage("collect")
+	local before = G.getStats().textures
+	local pending = {}
+	for i = 1, 8 do pending[i] = image(i) end
+	local drawcalls = G.getStats().drawcalls
+	for _, tex in ipairs(pending) do
+		G.draw(tex)
+		tex:release()
+	end
+	assert(G.getStats().textures == before + 8)
+	G.flushBatch()
+	assert(G.getStats().drawcalls == drawcalls + 1)
+	collectgarbage("collect")
+	assert(G.getStats().textures == before, "automatic batch kept a texture alive")
+end
+
+local function checkLabels()
+	G.push("all")
+	G.setFont(G.newFont(9))
+	for _, align in ipairs({"left", "center", "right"}) do
+		local reference = render(function()
+			G.setColor(0, 0, 0, 0.7)
+			for _, offset in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+				G.printf({"123"}, 2 + offset[1], 1 + offset[2], 50, align, 0, 0.8)
+			end
+			G.setColor(0.5, 0.6, 0.9, 0.8)
+			G.printf({"123"}, 2, 1, 50, align, 0, 0.8)
+		end)
+		local actual, calls = render(function()
+			G.drawLabel("123", 2, 1, 50, align, 0.8, 1, 0.7)
+		end)
+		assert(actual == reference and calls == 1, "label outline changed text or split the batch")
+	end
+	G.pop()
+end
+
 local function checkViewBatch(textures)
 	local batch = G.newMultiSpriteBatch(1, "stream")
 	batch:setColor(1, 0, 0, 1)
@@ -361,6 +432,8 @@ function love.load(args)
 	print(G.getRendererInfo())
 	local textures = {}
 	for i = 1, 9 do textures[i] = image(i) end
+	checkAutomaticBatch(textures)
+	checkLabels()
 	local batch = G.newMultiSpriteBatch(1, "dynamic")
 	assert(batch:typeOf("SpriteBatch") and batch:isMultiTexture())
 	local quad = G.newQuad(1, 1, 3, 5, textures[1])

@@ -53,7 +53,7 @@ public:
 		, overdraw_vertex_start(0)
 	{}
 
-	virtual ~Polyline();
+	virtual ~Polyline() = default;
 
 	/**
 	 * @param vertices      Vertices defining the core line segments
