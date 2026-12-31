@@ -77,6 +77,23 @@ public:
 	// Draw immediately without retaining the commands.
 	void drawBuffer(const void *data, int count);
 
+	// A snapshot of one logic step. Positions and sort keys stay double until
+	// after interpolation. frame == 0 marks an externally drawn sprite.
+	struct SpriteState
+	{
+		double x, y, dx, dy, sortY, sortDY;
+		int32 z, drawOrder;
+		uint32 previous, index;
+		float halfWidth, halfHeight;
+		uint32 frame;
+		float angle, sx, sy, ox, oy, kx, ky;
+		float r, g, b, a;
+	};
+
+	void prepareSprites(double lag, const void *data, int count);
+	void getSpritePosition(int index, double &x, double &y, int &rank) const;
+	int drawInterpolated(int start, int maxZ, const double *bounds, uint32 &external, bool &adjacent);
+
 	void clear();
 
 	void flush();
@@ -134,6 +151,7 @@ private:
 	void updateTextureSlots();
 	void drawMulti(Graphics *gfx, int start, int count);
 	void drawGroups(Graphics *gfx, int start = 0);
+	template <typename ReadCommand> void drawCommands(int count, const ReadCommand &read);
 
 	struct AttachedAttribute
 	{

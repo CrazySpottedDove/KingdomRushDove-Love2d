@@ -113,12 +113,11 @@ def android(game, release, jobs, signing, version_code, version_name):
     metadata = json.loads((out / "output-metadata.json").read_text(encoding="utf-8"))
     apk = out / metadata["elements"][0]["outputFile"]
     with zipfile.ZipFile(apk) as archive:
-        for name in ("love", "liblove", "SDL3", "openal", "oboe", "c++_shared",
-                     "render_sort_android"):
+        for name in ("love", "liblove", "SDL3", "openal", "oboe", "c++_shared"):
             archive.getinfo(f"lib/arm64-v8a/lib{name}.so")
         for name in archive.namelist():
-            if Path(name).name in ("libluajit.so", "liblua-https.so", "libhttps.so", "https.so"):
-                sys.exit(f"Unexpected standalone Lua library: {name}")
+            if Path(name).name in ("libluajit.so", "liblua-https.so", "libhttps.so", "https.so", "librender_sort_android.so"):
+                sys.exit(f"Unexpected standalone library: {name}")
         if game and archive.getinfo("assets/game.love").file_size != game.stat().st_size:
             sys.exit("Unexpected game.love size in APK")
     dest = output("android", release) / apk.name

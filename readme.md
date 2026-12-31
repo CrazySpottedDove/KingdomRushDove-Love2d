@@ -35,7 +35,7 @@
 - Linux 需要 GCC、GNU Make、Ninja、pkg-config、SDL3、FreeType、HarfBuzz、OpenAL、ModPlug、Theora、Vorbis、Ogg、zlib 和开发头文件。运行 `dist/linux/bin/love testing/dove` 验证启动，或把最后一个参数换成游戏目录。安装目录依赖系统动态库。
 - Windows 使用 Visual Studio 2022 的 C++ 桌面工具和 Windows SDK。在 x64 开发者命令行中使用 Ninja，普通终端使用 VS 生成器。WSL 中用 `make windows` 自动同步到 Windows 临时目录，复用编译缓存并将产物复制回来。如果 VS 未注册，用 `git config --local dove.vsDevCmd 'D:\路径\Common7\Tools\VsDevCmd.bat'` 指定入口。
 - Android 在 Linux 上使用宿主 C 编译器、GNU Make、JDK 17、SDK 35、NDK 27.1.12297006 和 SDK CMake 3.22.1。设置 `ANDROID_HOME`，或在 `platform/android/local.properties` 中配置 `sdk.dir`。Gradle 包装器、Java 和清单均在 `platform/android/`。调试包使用 `.debug` 包名后缀。存档仍沿用 Dove 的公共目录。
-- Android 的 `librender_sort_android.so` 由 [render_sort.c](platform/android/app/src/main/cpp/render_sort.c) 随引擎构建。同步游戏仓库的 `all/render_sort.c` 时需要保持 `ffi_sort` 的签名和结构体布局一致。CI 检查 APK 内原生库的 ZIP 对齐和 ELF 加载段对齐。
+- 三端的多纹理 SpriteBatch 统一处理精灵排序、位置插值和绘制。Android CI 检查 APK 内原生库的 ZIP 对齐和 ELF 加载段对齐。
 - 嵌入的 ZIP 必须在根目录包含 `main.lua`。构建只把它复制到生成目录。附加 `--release` 或 `RELEASE=1` 默认生成未签名 APK，版本由 `platform/android/gradle.properties` 控制。游戏打包脚本用 `python3 build.py android --release --game /path/game.love`，通过 `--version-code` 和 `--version-name` 指定版本，通过 `--signing` 传入仓库外的本机属性文件路径。该文件使用 UTF-8，包含 `storeFile`（绝对路径）、`storePassword`、`keyAlias` 和 `keyPassword`，只允许当前用户读取。
 
 ## LuaJIT

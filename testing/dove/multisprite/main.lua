@@ -78,6 +78,96 @@ local function checkStreamReuse(textures)
 	end
 end
 
+local function checkInterpolated(textures)
+	local ffi = require("ffi")
+	local State = ffi.typeof([[
+		struct {
+			double x, y, dx, dy, sort_y, sort_dy;
+			int32_t z, draw_order;
+			uint32_t previous, index;
+			float half_width, half_height;
+			uint32_t frame;
+			float angle, sx, sy, ox, oy, kx, ky, r, g, b, a;
+		}
+	]])
+	assert(ffi.sizeof(State) == 120)
+	local n = 63
+	local data = love.data.newByteData(n * ffi.sizeof(State))
+	local states = ffi.cast(ffi.typeof("$ *", State), data:getFFIPointer())
+	ffi.fill(states, data:getSize())
+	local batch = G.newMultiSpriteBatch(1, "stream")
+	for i = 1, 2 do
+		local tex = textures[i]
+		local s = states[i-1]
+		s.frame = batch:registerFrame(tex, G.newQuad(0, 0, 4, 8, tex))
+		s.x, s.y, s.sx, s.sy = 6, 2, 1, 1
+		s.half_width, s.half_height = 2, 4
+		s.r, s.g, s.b, s.a = 1, 1, 1, 1
+	end
+	states[0].dx, states[0].dy = 2, -2
+	states[0].sort_y, states[0].sort_dy = 1, 2
+	batch:prepareSprites(0, data, 2)
+	states[0].frame = 3
+	assert(not pcall(batch.prepareSprites, batch, 0, data, 2))
+	assert(not pcall(batch.prepareSprites, batch, 0, data, n + 1))
+	assert(not pcall(batch.prepareSprites, batch, 0/0))
+	assert(not pcall(batch.getSpritePosition, batch, 0))
+	assert(not pcall(batch.drawInterpolated, batch, 4))
+	for _, lag in ipairs({0, 1, 0.5, 0}) do
+		batch:prepareSprites(lag)
+		local x, y, rank = batch:getSpritePosition(1)
+		assert(x == 6 - 2 * lag and y == 2 + 2 * lag and rank == (lag >= 0.5 and 2 or 1))
+		local expected = render(function()
+			if rank == 2 then G.draw(textures[2], 6, 2) end
+			G.draw(textures[1], x, y)
+			if rank == 1 then G.draw(textures[2], 6, 2) end
+		end)
+		local actual, calls = render(function()
+			assert(batch:drawInterpolated(1, 0) == 0)
+			assert(batch:drawInterpolated(1, 1) == 2)
+		end)
+		assert(actual == expected and calls == 1)
+	end
+	states[0].frame, states[0].previous, states[1].previous = 1, 2, 1
+	states[2].z, states[2].index = 1, 99
+	states[3].z, states[3].index = 1, 36
+	batch:prepareSprites(0.5, data, 4)
+	assert(select(3, batch:getSpritePosition(1)) == 2)
+	local _, calls = render(function()
+		assert(batch:drawInterpolated(1, 1, 20, 30, 0, 12) == 2)
+		local last, index, adjacent = batch:drawInterpolated(3, 2)
+		assert(last == 3 and index == 99 and adjacent)
+		last, index, adjacent = batch:drawInterpolated(last + 1, 2)
+		assert(last == 4 and index == 36 and not adjacent)
+	end)
+	assert(calls == 0)
+
+	local order = {}
+	for i = 1, n do
+		local s = states[i-1]
+		s.z, s.sort_y, s.sort_dy, s.draw_order = i % 3, i % 7, i % 5, i
+		order[i] = i
+	end
+	batch:prepareSprites(0, data, n)
+	for _, lag in ipairs({0, 0.75, 0.25, 1}) do
+		batch:prepareSprites(lag)
+		table.sort(order, function(i, j)
+			local a, b = states[i-1], states[j-1]
+			if a.z ~= b.z then return a.z < b.z end
+			local y1, y2 = a.sort_y - a.sort_dy * lag, b.sort_y - b.sort_dy * lag
+			if y1 ~= y2 then return y1 > y2 end
+			return i < j
+		end)
+		for rank, slot in ipairs(order) do
+			assert(select(3, batch:getSpritePosition(slot)) == rank)
+		end
+	end
+	batch:clearFrames()
+	assert(not pcall(batch.getSpritePosition, batch, 1))
+	batch:prepareSprites(0, data, 0)
+	assert(batch:drawInterpolated() == 0)
+end
+
 local function checkBuffer(textures, shader)
 	local ffi = require("ffi")
 	local Command = ffi.typeof([[
@@ -316,6 +406,7 @@ function love.load(args)
 	collectgarbage("collect")
 	assert(G.getStats().textures == count, "multi-texture shader kept old textures alive")
 	checkBuffer(textures, shader)
+	checkInterpolated(textures)
 	checkStreamReuse(textures)
 	print("Dove multi-texture SpriteBatch OK")
 	if args and args[1] == "--bench" then

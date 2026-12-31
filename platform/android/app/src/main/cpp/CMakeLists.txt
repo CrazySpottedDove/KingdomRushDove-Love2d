@@ -29,9 +29,7 @@ set(LOVE_ANDROID 1)
 get_filename_component(MEGA_LOVE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../.." ABSOLUTE)
 add_subdirectory("${MEGA_LOVE}/dependencies/megasource" "${CMAKE_BINARY_DIR}/megasource")
 
-# Loaded directly by ffi.load. Build with the engine's ABI and page alignment.
-add_library(render_sort_android SHARED render_sort.c)
-add_dependencies(love_android love OpenAL render_sort_android)
+add_dependencies(love_android love OpenAL)
 
 find_package(Python 3.9 COMPONENTS Interpreter)
 if(NOT Python_Interpreter_FOUND)

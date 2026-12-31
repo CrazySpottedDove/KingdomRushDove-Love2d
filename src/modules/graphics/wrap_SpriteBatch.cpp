@@ -118,6 +118,70 @@ static int w_SpriteBatch_submitBuffer(lua_State *L)
 	return luax_catchexcept(L, [&]() { (t->*submit)(buffer->getData(), (int) count); });
 }
 
+static int w_SpriteBatch_prepareSprites(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	double lag = luaL_checknumber(L, 2);
+	if (lua_isnoneornil(L, 3))
+		return luax_catchexcept(L, [&]() { t->prepareSprites(lag, nullptr, -1); });
+
+	auto buffer = data::luax_checkbytedata(L, 3);
+	double count = luaL_checknumber(L, 4);
+	if (!(count >= 0 && count <= INT_MAX && count == (int) count)
+		|| (size_t) count > buffer->getSize() / sizeof(SpriteBatch::SpriteState))
+		return luaL_argerror(L, 4, "expected a whole number of sprite states within the ByteData");
+
+	return luax_catchexcept(L, [&]() { t->prepareSprites(lag, buffer->getData(), (int) count); });
+}
+
+static int w_SpriteBatch_getSpritePosition(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	double index = luaL_checknumber(L, 2);
+	if (!(index >= 1 && index <= INT_MAX && index == (int) index))
+		return luaL_argerror(L, 2, "expected a positive sprite index");
+
+	double x = 0, y = 0;
+	int rank = 0;
+	luax_catchexcept(L, [&]() { t->getSpritePosition((int) index - 1, x, y, rank); });
+	lua_pushnumber(L, x);
+	lua_pushnumber(L, y);
+	lua_pushinteger(L, rank + 1);
+	return 3;
+}
+
+static int w_SpriteBatch_drawInterpolated(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	double first = luaL_optnumber(L, 2, 1);
+	double maxZ = luaL_optnumber(L, 3, INT_MAX);
+	if (!(first >= 1 && first <= INT_MAX && first == (int) first))
+		return luaL_argerror(L, 2, "expected a positive starting position");
+	if (!(maxZ >= INT_MIN && maxZ <= INT_MAX && maxZ == (int) maxZ))
+		return luaL_argerror(L, 3, "expected an integer layer limit");
+
+	double bounds[4];
+	bool cull = !lua_isnoneornil(L, 4);
+	if (cull)
+	{
+		for (int i = 0; i < 4; i++)
+			bounds[i] = luaL_checknumber(L, i + 4);
+	}
+
+	int last = 0;
+	uint32 external = 0;
+	bool adjacent = false;
+	luax_catchexcept(L, [&]() {
+		last = t->drawInterpolated((int) first - 1, (int) maxZ, cull ? bounds : nullptr, external, adjacent);
+	});
+	lua_pushinteger(L, last);
+	if (!external)
+		return 1;
+	lua_pushnumber(L, external);
+	lua_pushboolean(L, adjacent);
+	return 3;
+}
+
 int w_SpriteBatch_add(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
@@ -323,6 +387,9 @@ static const luaL_Reg w_SpriteBatch_functions[] =
 	{ "clearFrames", w_SpriteBatch_clearFrames },
 	{ "addBuffer", w_SpriteBatch_submitBuffer<&SpriteBatch::addBuffer> },
 	{ "drawBuffer", w_SpriteBatch_submitBuffer<&SpriteBatch::drawBuffer> },
+	{ "prepareSprites", w_SpriteBatch_prepareSprites },
+	{ "getSpritePosition", w_SpriteBatch_getSpritePosition },
+	{ "drawInterpolated", w_SpriteBatch_drawInterpolated },
 	{ "set", w_SpriteBatch_set },
 	{ "addLayer", w_SpriteBatch_addLayer },
 	{ "setLayer", w_SpriteBatch_setLayer },

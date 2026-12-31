@@ -30,6 +30,7 @@
 // C++
 #include <algorithm>
 #include <climits>
+#include <cmath>
 
 // C
 #include <stddef.h>
@@ -57,6 +58,66 @@ struct SpriteBatch::MultiTexture
 		Texture *textures[MAX_SPRITE_TEXTURES] = {};
 		int end = 0;
 	};
+	struct Key
+	{
+		int z;
+		float y;
+		int order;
+		int prior;
+		int slot;
+
+		bool operator < (const Key &other) const
+		{
+			if (z != other.z)
+				return z < other.z;
+			if (y != other.y)
+				return y > other.y;
+			if (order != other.order)
+				return order < other.order;
+			return prior < other.prior;
+		}
+	};
+
+	std::vector<SpriteState> states;
+	std::vector<Key> sorted, scratch;
+	std::vector<int> ranks;
+	double lag = 0;
+
+	// Reuse the previous permutation between ticks. Usually most of the
+	// runs are already ordered, especially when only a few objects move.
+	void sort(int first, int end)
+	{
+		auto keys = sorted.data();
+		if (end - first <= 24)
+		{
+			for (int i = first + 1; i < end; i++)
+			{
+				auto key = keys[i];
+				int j = i;
+				while (j > first && key < keys[j - 1])
+				{
+					keys[j] = keys[j - 1];
+					--j;
+				}
+				keys[j] = key;
+			}
+			return;
+		}
+
+		int mid = (first + end) / 2;
+		sort(first, mid);
+		sort(mid, end);
+		if (!(keys[mid] < keys[mid - 1]))
+			return;
+
+		auto left = scratch.data();
+		std::copy(keys + first, keys + mid, left);
+		int i = 0, j = mid, out = first;
+		while (i < mid - first && j < end)
+			keys[out++] = keys[j] < left[i] ? keys[j++] : left[i++];
+		std::copy(left + i, left + (mid - first), keys + out);
+	}
+
 	std::vector<Group> groups;
 	std::vector<Frame> frames;
 	StrongRef<Shader> shader;
@@ -330,6 +391,9 @@ void SpriteBatch::clearFrames()
 			multi->owners[i].set(multi->textures[i]);
 	}
 	multi->frames.clear();
+	multi->states.clear();
+	multi->sorted.clear();
+	multi->ranks.clear();
 }
 
 static inline Colorf clampSpriteColor(const Colorf &c)
@@ -413,7 +477,115 @@ void SpriteBatch::addBuffer(const void *data, int count)
 	next = end;
 }
 
+void SpriteBatch::prepareSprites(double lag, const void *data, int count)
+{
+	static_assert(sizeof(SpriteState) == 120, "Unexpected SpriteState layout.");
+	if (!multi)
+		throw love::Exception("prepareSprites requires a multi-texture SpriteBatch.");
+	if (!std::isfinite(lag))
+		throw love::Exception("Expected a finite interpolation factor.");
+
+	auto &m = *multi;
+	if (count >= 0)
+	{
+		if ((size_t) count > INT_MAX / sizeof(SpriteState))
+			throw love::Exception("Too many sprite states.");
+		const auto *bytes = (const uint8 *) data;
+		for (int i = 0; i < count; i++)
+		{
+			uint32 frame;
+			memcpy(&frame, bytes + i * sizeof(SpriteState) + offsetof(SpriteState, frame), sizeof(frame));
+			if (frame > m.frames.size())
+				throw love::Exception("Invalid SpriteBatch frame ID at state %d.", i + 1);
+		}
+
+		m.states.resize(count);
+		m.sorted.resize(count);
+		m.scratch.resize(count / 2);
+		if (count)
+			memcpy(m.states.data(), data, count * sizeof(SpriteState));
+
+		for (int i = 0; i < count; i++)
+		{
+			const auto &s = m.states[i];
+			int prior = s.previous && s.previous <= m.ranks.size() ? m.ranks[s.previous - 1] : INT_MAX;
+			m.sorted[i] = {s.z, 0, s.drawOrder, prior, i};
+		}
+		m.ranks.resize(count);
+	}
+	else if (lag == m.lag)
+		return;
+
+	m.lag = lag;
+	for (auto &key : m.sorted)
+	{
+		const auto &s = m.states[key.slot];
+		key.y = (float) (s.sortY - s.sortDY * lag);
+	}
+	m.sort(0, (int) m.sorted.size());
+	for (int i = 0; i < (int) m.sorted.size(); i++)
+	{
+		auto &key = m.sorted[i];
+		m.ranks[key.slot] = key.prior = i;
+	}
+}
+
+void SpriteBatch::getSpritePosition(int index, double &x, double &y, int &rank) const
+{
+	if (!multi || index < 0 || (size_t) index >= multi->states.size())
+		throw love::Exception("Invalid SpriteBatch state index.");
+	const auto &s = multi->states[index];
+	x = s.x - s.dx * multi->lag;
+	y = s.y - s.dy * multi->lag;
+	rank = multi->ranks[index];
+}
+
+int SpriteBatch::drawInterpolated(int start, int maxZ, const double *bounds, uint32 &external, bool &adjacent)
+{
+	if (!multi || start < 0 || (size_t) start > multi->sorted.size())
+		throw love::Exception("Invalid SpriteBatch starting position.");
+	const auto &m = *multi;
+	int n = (int) m.sorted.size();
+	int end = start;
+	while (end < n && m.sorted[end].z < maxZ && m.states[m.sorted[end].slot].frame)
+		++end;
+
+	drawCommands(end - start, [&](int i, SpriteCommand &cmd)
+	{
+		const auto &s = m.states[m.sorted[start + i].slot];
+		double x = s.x - s.dx * m.lag;
+		double y = s.y - s.dy * m.lag;
+		if (bounds && (x + s.halfWidth < bounds[0] || x - s.halfWidth > bounds[1]
+			|| y + s.halfHeight < bounds[2] || y - s.halfHeight > bounds[3]))
+			return false;
+		cmd = {s.frame, (float) x, (float) y, s.angle, s.sx, s.sy, s.ox, s.oy, s.kx, s.ky, s.r, s.g, s.b, s.a};
+		return true;
+	});
+
+	// Yield at a custom shader or skeleton without reordering the two sides.
+	if (end < n && m.sorted[end].z < maxZ)
+	{
+		int slot = m.sorted[end].slot;
+		external = m.states[slot].index ? m.states[slot].index : slot + 1;
+		++end;
+		adjacent = end < n && m.sorted[end].z < maxZ && !m.states[m.sorted[end].slot].frame;
+	}
+	return end;
+}
+
 void SpriteBatch::drawBuffer(const void *data, int count)
+{
+	drawCommands(count, [&](int i, SpriteCommand &cmd)
+	{
+		memcpy(&cmd, (const uint8 *) data + i * sizeof(cmd), sizeof(cmd));
+		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
+			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
+		return true;
+	});
+}
+
+template <typename ReadCommand>
+void SpriteBatch::drawCommands(int count, const ReadCommand &read)
 {
 	if (!multi || next != 0 || !attached_attributes.empty() || range_count > 0)
 		throw love::Exception("drawBuffer requires an empty multi-texture SpriteBatch without attributes or a draw range.");
@@ -441,17 +613,16 @@ void SpriteBatch::drawBuffer(const void *data, int count)
 	groups.clear();
 	auto stream = array_buf ? nullptr : gfx->getSpriteStream(bytes);
 	auto vertices = (XYf_STPf_RGBAub *) (stream ? stream->map(bytes).data : vertex_data);
-	const auto *source = (const uint8 *) data;
+	int written = 0;
 	int limit = custom ? 1 : MAX_SPRITE_TEXTURES;
 	int used = 0;
 	groups.emplace_back();
 	auto group = &groups.back();
-	for (int i = 0; i < count; i++, vertices += 4)
+	for (int i = 0; i < count; i++)
 	{
 		SpriteCommand cmd;
-		memcpy(&cmd, source + i * sizeof(cmd), sizeof(cmd));
-		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
-			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
+		if (!read(i, cmd))
+			continue;
 		const auto &frame = multi->frames[cmd.frame - 1];
 		Texture *tex = frame.texture;
 		int slot = 0;
@@ -463,7 +634,7 @@ void SpriteBatch::drawBuffer(const void *data, int count)
 				throw love::Exception("Cannot sample a texture while it is an active Canvas.");
 			if (used == limit)
 			{
-				group->end = i;
+				group->end = written;
 				groups.emplace_back();
 				group = &groups.back();
 				used = slot = 0;
@@ -471,8 +642,13 @@ void SpriteBatch::drawBuffer(const void *data, int count)
 			group->textures[used++] = tex;
 		}
 		writeSprite(vertices, frame.quad, cmd, (float) slot);
+		vertices += 4;
+		++written;
 	}
-	group->end = count;
+	group->end = written;
+	bytes = written * 4 * vertex_stride;
+	if (!written)
+		return;
 
 	if (stream)
 	{
