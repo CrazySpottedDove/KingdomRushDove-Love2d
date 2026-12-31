@@ -67,6 +67,13 @@ const int MAX_COLOR_RENDER_TARGETS = 8;
 constexpr int DEFAULT_SPRITE_TEXTURES = 8;
 constexpr int MAX_SPRITE_TEXTURES = 16;
 
+enum class SpriteTextureMode
+{
+	BRANCH,
+	INDEXED_GRAD,
+	INDEXED_IMPLICIT,
+};
+
 enum Renderer
 {
 	RENDERER_NONE,
@@ -1103,7 +1110,7 @@ protected:
 	StrongRef<love::graphics::Font> defaultFont;
 	StrongRef<Shader> multiSpriteShader;
 	Shader *getMultiSpriteShader();
-	bool nativeSpriteIndexing = false;
+	SpriteTextureMode spriteTextureMode = SpriteTextureMode::BRANCH;
 	bool autoBatchSupported = true;
 
 	std::vector<ScreenshotInfo> pendingScreenshotCallbacks;

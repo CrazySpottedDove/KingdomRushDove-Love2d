@@ -2024,9 +2024,8 @@ void Graphics::createLogicalDevice()
 	if (optionalDeviceExtensions.fullscreenExclusive && !optionalInstanceExtensions.surfaceCapabilities2)
 		optionalDeviceExtensions.fullscreenExclusive = false;
 
-	// Only select the indexed sprite shader when the device can execute it
-	// natively. Emulated non-uniform sampling can serialize texture accesses.
-	nativeSpriteIndexing = false;
+	// Non-native indexing can serialize texture accesses on some GPUs.
+	spriteTextureMode = SpriteTextureMode::BRANCH;
 	if (deviceProperties.apiVersion >= VK_API_VERSION_1_2)
 	{
 		VkPhysicalDeviceDescriptorIndexingFeatures indexing{};
@@ -2045,7 +2044,14 @@ void Graphics::createLogicalDevice()
 			properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 			properties.pNext = &support;
 			vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
-			nativeSpriteIndexing = support.shaderSampledImageArrayNonUniformIndexingNative;
+			if (support.shaderSampledImageArrayNonUniformIndexingNative)
+				spriteTextureMode = SpriteTextureMode::INDEXED_GRAD;
+#ifdef LOVE_ANDROID
+			// Maleoon 920 reports non-native indexing. On this device the
+			// branchless implicit-LOD lookup is faster than either Grad path.
+			if (deviceProperties.vendorID == 0x19e5 && strcmp(deviceProperties.deviceName, "Maleoon 920") == 0)
+				spriteTextureMode = SpriteTextureMode::INDEXED_IMPLICIT;
+#endif
 		}
 	}
 	else
@@ -2103,11 +2109,12 @@ void Graphics::createLogicalDevice()
 	VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicStateFeatures{};
 	extendedDynamicStateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
 	extendedDynamicStateFeatures.extendedDynamicState = VK_TRUE;
-	extendedDynamicStateFeatures.pNext = nativeSpriteIndexing ? &indexing : nullptr;
+	bool indexedSprites = spriteTextureMode != SpriteTextureMode::BRANCH;
+	extendedDynamicStateFeatures.pNext = indexedSprites ? &indexing : nullptr;
 
 	if (optionalDeviceExtensions.extendedDynamicState)
 		createInfo.pNext = &extendedDynamicStateFeatures;
-	else if (nativeSpriteIndexing)
+	else if (indexedSprites)
 		createInfo.pNext = &indexing;
 
 	VkResult result = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);

@@ -160,10 +160,9 @@ struct SpriteBatch::MultiTexture
 	}
 };
 
-std::string SpriteBatch::getMultiTextureCode(bool indexed)
+std::string SpriteBatch::getMultiTextureCode(SpriteTextureMode mode)
 {
-	// Different primitives in a subgroup can sample different textures.
-	// Keep explicit gradients for mipmaps on both paths.
+	bool indexed = mode != SpriteTextureMode::BRANCH;
 	int limit = indexed ? MAX_SPRITE_TEXTURES : DEFAULT_SPRITE_TEXTURES;
 	std::string code;
 	if (indexed)
@@ -172,11 +171,17 @@ std::string SpriteBatch::getMultiTextureCode(bool indexed)
 void effect()
 {
 	highp vec2 uv = VaryingTexCoord.st;
-	highp vec2 dx = dFdx(uv), dy = dFdy(uv);
-	int slot = int(VaryingTexCoord.z + 0.5);
-	vec4 color;
 )";
-	if (indexed)
+	// Compute derivatives before entering the sampler selection branches.
+	if (mode != SpriteTextureMode::INDEXED_IMPLICIT)
+		code += "\thighp vec2 dx = dFdx(uv), dy = dFdy(uv);\n";
+	code += "\tint slot = int(VaryingTexCoord.z + 0.5);\n\tvec4 color;\n";
+
+	// Every vertex of a sprite carries the same slot. The indexed lookup
+	// has uniform control flow and one sampler per derivative quad.
+	if (mode == SpriteTextureMode::INDEXED_IMPLICIT)
+		code += "color = texture(SpriteTextures[nonuniformEXT(slot)], uv);\n";
+	else if (indexed)
 		code += "color = textureGrad(SpriteTextures[nonuniformEXT(slot)], uv, dx, dy);\n";
 	else
 	{

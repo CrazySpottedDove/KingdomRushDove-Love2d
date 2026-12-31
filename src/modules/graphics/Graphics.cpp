@@ -401,20 +401,20 @@ love::graphics::SpriteBatch *Graphics::newSpriteBatch(Texture *texture, int size
 
 Shader *Graphics::getMultiSpriteShader()
 {
-	if (!multiSpriteShader && nativeSpriteIndexing)
+	if (!multiSpriteShader && spriteTextureMode != SpriteTextureMode::BRANCH)
 	{
 		try
 		{
-			multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(true)}, {}), Acquire::NORETAIN);
+			multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(spriteTextureMode)}, {}), Acquire::NORETAIN);
 		}
 		catch (love::Exception &)
 		{
 			// Keep the portable shader available if the driver rejects indexing.
-			nativeSpriteIndexing = false;
+			spriteTextureMode = SpriteTextureMode::BRANCH;
 		}
 	}
 	if (!multiSpriteShader)
-		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(false)}, {}), Acquire::NORETAIN);
+		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(SpriteTextureMode::BRANCH)}, {}), Acquire::NORETAIN);
 	return multiSpriteShader;
 }
 
@@ -2131,7 +2131,7 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 			slot = 1;
 			while (slot < state.textureCount && state.extraTextures[slot - 1] != cmd.texture)
 				++slot;
-			int limit = nativeSpriteIndexing ? MAX_SPRITE_TEXTURES : DEFAULT_SPRITE_TEXTURES;
+			int limit = spriteTextureMode == SpriteTextureMode::BRANCH ? DEFAULT_SPRITE_TEXTURES : MAX_SPRITE_TEXTURES;
 			shouldflush = !autoBatchSupported || slot == limit;
 		}
 		else

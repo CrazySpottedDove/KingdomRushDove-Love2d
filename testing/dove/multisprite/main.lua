@@ -56,6 +56,41 @@ local function checkUniformReuse()
 	assert(result == reference, "a sampler or uniform change was lost between draws")
 end
 
+local function checkSpriteSampling()
+	local a = G.newImage(imageData(1))
+	local b = G.newImage(imageData(10))
+	local mip = image(14)
+	local batch = G.newMultiSpriteBatch(3, "stream")
+	local function compare(c)
+		local function draw(which)
+			local function sprite(tex, x, scale)
+				if which == "batch" then
+					batch:add(tex, x, 1, 0, scale, scale)
+				else
+					G.draw(tex, x, 1, 0, scale, scale)
+					if which == "single" then G.flushBatch() end
+				end
+			end
+			batch:clear()
+			sprite(a, 1, 1.25)
+			sprite(b, 12, 0.375)
+			sprite(c, 20, 0.25)
+			if which == "batch" then G.draw(batch) end
+		end
+		local reference = render(function() draw("single") end)
+		for _, mode in ipairs({"batch", "auto"}) do
+			local actual, calls = render(function() draw(mode) end)
+			assert(actual == reference and calls == 1, mode .. " changed minification or split a batch")
+		end
+	end
+	compare(a)
+	b:setFilter("nearest", "linear")
+	compare(a)
+	b:setFilter("linear", "linear")
+	compare(mip)
+	compare(a)
+end
+
 local function checkTextureLimit(textures)
 	local batch = G.newMultiSpriteBatch(17, "stream")
 	local function draw(n, separate)
@@ -497,6 +532,7 @@ function love.load(args)
 	local limit = checkTextureLimit(textures)
 	print("Sprite texture slots", limit)
 	checkAutomaticBatch(textures, limit)
+	checkSpriteSampling()
 	checkUniformReuse()
 	checkLabels()
 	local batch = G.newMultiSpriteBatch(1, "dynamic")

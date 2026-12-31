@@ -49,6 +49,7 @@ class Texture;
 class Quad;
 class Buffer;
 class Shader;
+enum class SpriteTextureMode;
 
 class SpriteBatch : public Drawable
 {
@@ -107,7 +108,7 @@ public:
 	void setTexture(Texture *newtexture, int index);
 	Texture *getTexture(int index) const;
 	bool isMultiTexture() const { return multi != nullptr; }
-	static std::string getMultiTextureCode(bool indexed);
+	static std::string getMultiTextureCode(SpriteTextureMode mode);
 
 	/**
 	 * Set the current color for this SpriteBatch. The sprites added after this
