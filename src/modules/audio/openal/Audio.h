@@ -147,7 +147,9 @@ public:
 
 private:
 
-	static std::array<ALint, 8> computeContextAttribs(bool hasHRTFExtension, const Audio *settings = nullptr);
+	// Four attribute pairs and the zero terminator.
+	using ContextAttribs = std::array<ALCint, 4 * 2 + 1>;
+	static ContextAttribs computeContextAttribs(bool hasHRTFExtension, const Audio *settings = nullptr);
 	void initializeEFX();
 
 	// The OpenAL device.

@@ -249,11 +249,16 @@ Audio::~Audio()
 	alcCloseDevice(device);
 }
 
-std::array<ALint, 8> Audio::computeContextAttribs(bool hasHRTFExtension, const Audio *settings)
+Audio::ContextAttribs Audio::computeContextAttribs(bool hasHRTFExtension, const Audio *settings)
 {
-	// At most three attribute pairs followed by the zero terminator.
-	std::array<ALint, 8> attribs = {};
+	ContextAttribs attribs = {};
 	size_t n = 0;
+
+#ifdef LOVE_ANDROID
+	// OpenAL Soft defaults to no limiter on floating-point outputs.
+	attribs[n++] = ALC_OUTPUT_LIMITER_SOFT;
+	attribs[n++] = ALC_TRUE;
+#endif
 
 #ifdef ALC_EXT_EFX
 	attribs[n++] = ALC_MAX_AUXILIARY_SENDS;
