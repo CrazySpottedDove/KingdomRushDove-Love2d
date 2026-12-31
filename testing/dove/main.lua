@@ -112,6 +112,23 @@ local function checkTextShaping()
 		assert(font:getWidth(text) == width)
 	end
 
+	-- Reuse the same text with different drawing colors and layout parameters.
+	local lines = "AV\nAV"
+	local plain = render(lines, 250, "left")
+	g.setColor(0.25, 0.5, 1, 0.75)
+	assert(render(lines, 250, "left") ~= plain)
+	g.setColor(1, 1, 1, 1)
+	assert(render(lines, 250, "left") == plain)
+	local height = font:getLineHeight()
+	font:setLineHeight(height * 1.5)
+	assert(render(lines, 250, "left") ~= plain)
+	font:setLineHeight(height)
+	local right = render(lines, 250, "right")
+	assert(right ~= plain and render(lines, 100, "right") ~= right)
+	assert(render(lines, 250, "left") == plain)
+
+	-- Keep glyph packing identical on both sides of the atlas rebuild.
+	font = g.newFont(19)
 	-- A rejected fallback must leave both the current buffers and font usable.
 	local label = "A\t开始"
 	local original = render(label, 250, "left")

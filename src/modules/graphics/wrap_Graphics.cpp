@@ -3939,6 +3939,30 @@ int w_push(lua_State *L)
 	return 0;
 }
 
+static int w_pushView(lua_State *L)
+{
+	float sx = (float) luaL_checknumber(L, 1);
+	float sy = (float) luaL_checknumber(L, 2);
+	float angle = (float) luaL_checknumber(L, 3);
+	float x = (float) luaL_checknumber(L, 4);
+	float y = (float) luaL_checknumber(L, 5);
+	double alpha = luaL_checknumber(L, 6);
+
+	Graphics *gfx = instance();
+	luax_catchexcept(L, [&]() {
+		gfx->push(Graphics::STACK_TRANSFORM_COLOR);
+		gfx->setColor(Colorf(1, 1, 1, (float) (gfx->getColor().a * alpha)));
+		// Keep the original order, including nonuniform scale before rotation.
+		if (sx != 1 || sy != 1)
+			gfx->scale(sx, sy);
+		if (angle != 0)
+			gfx->rotate(angle);
+		if (x != 0 || y != 0)
+			gfx->translate(x, y);
+	});
+	return 0;
+}
+
 int w_pop(lua_State *L)
 {
 	luax_catchexcept(L, [&](){ instance()->pop(); });
@@ -4192,6 +4216,7 @@ static const luaL_Reg functions[] =
 
 	{ "getStackDepth", w_getStackDepth },
 	{ "push", w_push },
+	{ "pushView", w_pushView },
 	{ "pop", w_pop },
 	{ "rotate", w_rotate },
 	{ "scale", w_scale },

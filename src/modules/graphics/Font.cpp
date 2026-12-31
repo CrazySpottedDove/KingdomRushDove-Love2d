@@ -223,6 +223,8 @@ void Font::createTexture()
 
 void Font::unloadVolatile()
 {
+	labels.clear();
+	nextLabel = 0;
 	glyphs.clear();
 	textures.clear();
 }
@@ -599,6 +601,28 @@ void Font::print(graphics::Graphics *gfx, const std::vector<love::font::ColoredS
 
 void Font::printf(graphics::Graphics *gfx, const std::vector<love::font::ColoredString> &text, float wrap, AlignMode align, const Matrix4 &m, const Colorf &constantcolor)
 {
+	// Cache local geometry only. Shadows and fades reuse the same layout, and
+	// printv still applies the current transform and participates in batching.
+	constexpr size_t maxLabels = 8;
+	bool cacheable = text.size() == 1 && text[0].str.size() <= 96 && text[0].color == Colorf(1, 1, 1, 1);
+	if (cacheable)
+	{
+		for (auto &label : labels)
+		{
+			if (label.cacheID != textureCacheID || label.wrap != wrap || label.align != align
+				|| label.lineHeight != getLineHeight() || label.text != text[0].str)
+				continue;
+
+			Color32 color = toColor32(constantcolor);
+			if (!label.vertices.empty() && label.vertices.front().color != color)
+			{
+				for (auto &vertex : label.vertices)
+					vertex.color = color;
+			}
+			return printv(gfx, m, label.commands, label.vertices);
+		}
+	}
+
 	love::font::ColoredCodepoints codepoints;
 	love::font::getCodepointsFromString(text, codepoints);
 
@@ -606,6 +630,18 @@ void Font::printf(graphics::Graphics *gfx, const std::vector<love::font::Colored
 	std::vector<DrawCommand> drawcommands = generateVerticesFormatted(codepoints, constantcolor, wrap, align, vertices);
 
 	printv(gfx, m, drawcommands, vertices);
+
+	if (cacheable)
+	{
+		Label label = {text[0].str, wrap, getLineHeight(), align, textureCacheID, std::move(drawcommands), std::move(vertices)};
+		if (labels.size() < maxLabels)
+			labels.push_back(std::move(label));
+		else
+		{
+			labels[nextLabel] = std::move(label);
+			nextLabel = (nextLabel + 1) % maxLabels;
+		}
+	}
 }
 
 float Font::getWidth(const std::string &str)

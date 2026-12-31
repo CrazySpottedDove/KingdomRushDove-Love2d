@@ -2828,12 +2828,12 @@ Graphics::Stats Graphics::getStats() const
 
 size_t Graphics::getStackDepth() const
 {
-	return stackTypeStack.size();
+	return userStack.size();
 }
 
 void Graphics::push(StackType type)
 {
-	if (stackTypeStack.size() == MAX_USER_STACK_DEPTH)
+	if (userStack.size() == MAX_USER_STACK_DEPTH)
 		throw Exception("Maximum stack depth reached (more pushes than pops?)");
 
 	pushTransform();
@@ -2843,18 +2843,18 @@ void Graphics::push(StackType type)
 	if (type == STACK_ALL)
 		states.push_back(states.back());
 
-	stackTypeStack.push_back(type);
+	userStack.push_back({type, getColor()});
 }
 
 void Graphics::pop()
 {
-	if (stackTypeStack.size() < 1)
+	if (userStack.size() < 1)
 		throw Exception("Minimum stack depth reached (more pops than pushes?)");
 
 	popTransform();
 	pixelScaleStack.pop_back();
 
-	if (stackTypeStack.back() == STACK_ALL)
+	if (userStack.back().type == STACK_ALL)
 	{
 		DisplayState &newstate = states[states.size() - 2];
 
@@ -2863,8 +2863,10 @@ void Graphics::pop()
 		// The last two states in the stack should be equal now.
 		states.pop_back();
 	}
+	else if (userStack.back().type == STACK_TRANSFORM_COLOR)
+		setColor(userStack.back().color);
 
-	stackTypeStack.pop_back();
+	userStack.pop_back();
 }
 
 /**
@@ -3070,6 +3072,7 @@ STRINGMAP_CLASS_BEGIN(Graphics, Graphics::StackType, Graphics::STACK_MAX_ENUM, s
 {
 	{ "all",       Graphics::STACK_ALL       },
 	{ "transform", Graphics::STACK_TRANSFORM },
+	{ "transformcolor", Graphics::STACK_TRANSFORM_COLOR },
 }
 STRINGMAP_CLASS_END(Graphics, Graphics::StackType, Graphics::STACK_MAX_ENUM, stackType)
 

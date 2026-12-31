@@ -299,6 +299,22 @@ static void checkSpriteTexture(Texture *tex)
 
 int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
 {
+	return addTexture(tex, quad, m, index, color);
+}
+
+int SpriteBatch::addTransformed(Texture *tex, Quad *quad, const Matrix4 &m)
+{
+	auto gfx = Module::getInstance<Graphics>(Module::M_GRAPHICS);
+	const auto &transform = gfx->getTransform();
+	if (!transform.isAffine2DTransform())
+		throw love::Exception("addTransformed requires a 2D graphics transform.");
+
+	// Match Texture::draw without changing the batch's own color.
+	return addTexture(tex, quad, Matrix4(transform, m), -1, toColor32(gfx->getColor()));
+}
+
+int SpriteBatch::addTexture(Texture *tex, Quad *quad, const Matrix4 &m, int index, Color32 tint)
+{
 	if (!multi)
 		throw love::Exception("Expected a multi-texture SpriteBatch.");
 	if (index < -1 || index >= next)
@@ -313,7 +329,7 @@ int SpriteBatch::add(Texture *tex, Quad *quad, const Matrix4 &m, int index)
 
 	multi->setTexture(index == -1 ? next : index, tex);
 
-	return addWithLayer(multi->assignSlot(tex), quad ? quad : tex->getQuad(), m, index);
+	return addWithLayer(multi->assignSlot(tex), quad ? quad : tex->getQuad(), m, index, tint);
 }
 
 int SpriteBatch::addLayer(int layer, const Matrix4 &m, int index)
@@ -337,10 +353,10 @@ int SpriteBatch::addLayer(int layer, Quad *quad, const Matrix4 &m, int index)
 	if (index == -1 && next >= size)
 		setBufferSize(size * 2);
 
-	return addWithLayer(layer, quad, m, index);
+	return addWithLayer(layer, quad, m, index, color);
 }
 
-int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index)
+int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index, Color32 tint)
 {
 	const Vector2 *quadpositions = quad->getVertexPositions();
 	const Vector2 *quadtexcoords = quad->getVertexTexCoords();
@@ -357,7 +373,7 @@ int SpriteBatch::addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index
 		verts[i].s = quadtexcoords[i].x;
 		verts[i].t = quadtexcoords[i].y;
 		verts[i].p = (float) layer;
-		verts[i].color = color;
+		verts[i].color = tint;
 	}
 
 	modified_sprites.encapsulate(spriteindex);

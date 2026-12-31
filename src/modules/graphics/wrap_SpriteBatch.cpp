@@ -36,7 +36,7 @@ SpriteBatch *luax_checkspritebatch(lua_State *L, int idx)
 	return luax_checktype<SpriteBatch>(L, idx);
 }
 
-static inline int w_SpriteBatch_add_or_set(lua_State *L, SpriteBatch *t, int startidx, int index)
+static inline int w_SpriteBatch_add_or_set(lua_State *L, SpriteBatch *t, int startidx, int index, bool transformed = false)
 {
 	Texture *texture = t->isMultiTexture() ? luax_checktexture(L, startidx++) : nullptr;
 	Quad *quad = luax_totype<Quad>(L, startidx);
@@ -50,7 +50,9 @@ static inline int w_SpriteBatch_add_or_set(lua_State *L, SpriteBatch *t, int sta
 	{
 		luax_catchexcept(L, [&]()
 		{
-			if (texture)
+			if (transformed)
+				index = t->addTransformed(texture, quad, m);
+			else if (texture)
 				index = t->add(texture, quad, m, index);
 			else if (quad)
 				index = t->add(quad, m, index);
@@ -190,6 +192,17 @@ int w_SpriteBatch_add(lua_State *L)
 	int index = w_SpriteBatch_add_or_set(L, t, 2, -1);
 	lua_pushinteger(L, index + 1);
 
+	return 1;
+}
+
+static int w_SpriteBatch_addTransformed(lua_State *L)
+{
+	SpriteBatch *t = luax_checkspritebatch(L, 1);
+	if (!t->isMultiTexture())
+		return luaL_error(L, "addTransformed requires a multi-texture SpriteBatch.");
+
+	int index = w_SpriteBatch_add_or_set(L, t, 2, -1, true);
+	lua_pushinteger(L, index + 1);
 	return 1;
 }
 
@@ -384,6 +397,7 @@ int w_SpriteBatch_getDrawRange(lua_State *L)
 static const luaL_Reg w_SpriteBatch_functions[] =
 {
 	{ "add", w_SpriteBatch_add },
+	{ "addTransformed", w_SpriteBatch_addTransformed },
 	{ "registerFrame", w_SpriteBatch_registerFrame },
 	{ "clearFrames", w_SpriteBatch_clearFrames },
 	{ "addBuffer", w_SpriteBatch_submitBuffer<&SpriteBatch::addBuffer> },

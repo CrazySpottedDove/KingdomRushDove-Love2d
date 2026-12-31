@@ -190,6 +190,7 @@ public:
 	{
 		STACK_ALL,
 		STACK_TRANSFORM,
+		STACK_TRANSFORM_COLOR,
 		STACK_MAX_ENUM
 	};
 
@@ -1107,7 +1108,13 @@ protected:
 	std::vector<double> pixelScaleStack;
 
 	std::vector<DisplayState> states;
-	std::vector<StackType> stackTypeStack;
+	struct StackEntry
+	{
+		StackType type;
+		Colorf color;
+	};
+
+	std::vector<StackEntry> userStack;
 
 	std::vector<TemporaryBuffer> temporaryBuffers;
 	std::vector<TemporaryTexture> temporaryTextures;

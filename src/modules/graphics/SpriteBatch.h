@@ -61,6 +61,7 @@ public:
 	int add(const Matrix4 &m, int index = -1);
 	int add(Quad *quad, const Matrix4 &m, int index = -1);
 	int add(Texture *tex, Quad *quad, const Matrix4 &m, int index = -1);
+	int addTransformed(Texture *tex, Quad *quad, const Matrix4 &m);
 	int addLayer(int layer, const Matrix4 &m, int index = -1);
 	int addLayer(int layer, Quad *quad, const Matrix4 &m, int index = -1);
 
@@ -149,7 +150,8 @@ public:
 private:
 
 	void updateVertexAttributes(Graphics *gfx);
-	int addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index);
+	int addTexture(Texture *tex, Quad *quad, const Matrix4 &m, int index, Color32 tint);
+	int addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index, Color32 tint);
 	void updateTextureSlots();
 	void drawMulti(Graphics *gfx, int start, int count);
 	void drawGroups(Graphics *gfx, int start = 0);

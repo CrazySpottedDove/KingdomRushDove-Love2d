@@ -184,6 +184,20 @@ private:
 	const Glyph &findGlyph(love::font::TextShaper::GlyphIndex glyphindex);
 	void printv(Graphics *gfx, const Matrix4 &t, const std::vector<DrawCommand> &drawcommands, const std::vector<GlyphVertex> &vertices);
 
+	struct Label
+	{
+		std::string text;
+		float wrap;
+		float lineHeight;
+		AlignMode align;
+		uint32 cacheID;
+		std::vector<DrawCommand> commands;
+		std::vector<GlyphVertex> vertices;
+	};
+
+	std::vector<Label> labels;
+	size_t nextLabel = 0;
+
 	StrongRef<love::font::TextShaper> shaper;
 
 	int textureWidth;
