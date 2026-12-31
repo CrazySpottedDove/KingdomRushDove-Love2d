@@ -323,7 +323,9 @@ function love.init()
 			end
 		end
 
-		love._setRenderers(renderers)
+		local fallback = type(c.graphics) == "table" and c.graphics.vulkanfallback
+			and not love.arg.options.renderers.set and not love.arg.options.excluderenderers.set
+		love._setRenderers(renderers, fallback)
 	end
 
 	if love._setHighDPIAllowed then
@@ -477,6 +479,13 @@ return function()
 	local inerror = false
 
 	local function deferErrhand(...)
+		-- The first window can be opened by love.init or deferred to love.run.
+		-- Restart with a clean Lua state before any graphics objects are reused.
+		if not setModalDrawFunc and love._isVulkanStartupPending() then
+			print("Vulkan initialization failed, retrying with OpenGL.", ...)
+			func = function() return "restart" end
+			return
+		end
 		local errhand = love.errorhandler or love.errhand
 		local handler = (not inerror and errhand) or error_printer
 		inerror = true

@@ -3743,7 +3743,10 @@ void Graphics::recreateSwapChain()
 		// Disallow errors when creating the surface. If it fails it'll
 		// gracefully fall back to the fake swap chain until one can be created.
 		// This is needed on Android where minimizing can prevent surface creation.
+		const bool wasPending = isVulkanStartupPending();
+		setVulkanStartupPending(true);
 		createSurface(false);
+		setVulkanStartupPending(wasPending);
 	}
 
 	createSwapChain(querySwapChainSupport(physicalDevice));

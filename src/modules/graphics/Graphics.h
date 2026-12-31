@@ -107,7 +107,9 @@ bool isDebugEnabled();
 
 const std::vector<Renderer> &getDefaultRenderers();
 const std::vector<Renderer> &getRenderers();
-void setRenderers(const std::vector<Renderer> &renderers);
+void setRenderers(const std::vector<Renderer> &renderers, bool vulkanFallback = false);
+void setVulkanStartupPending(bool pending);
+bool isVulkanStartupPending();
 
 void setLowPowerPreferred(bool preferred);
 bool isLowPowerPreferred();

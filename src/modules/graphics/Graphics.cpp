@@ -26,6 +26,7 @@
 #include "data/DataModule.h"
 #include "Polyline.h"
 #include "font/Font.h"
+#include "filesystem/Filesystem.h"
 #include "window/Window.h"
 #include "SpriteBatch.h"
 #include "ParticleSystem.h"
@@ -137,6 +138,9 @@ static std::vector<Renderer> defaultRenderers =
 };
 
 static std::vector<Renderer> _renderers = defaultRenderers;
+static constexpr const char *vulkanMarker = "vulkan_startup_pending";
+static bool vulkanFallbackEnabled = false;
+static bool vulkanStartupPending = false;
 
 const std::vector<Renderer> &getDefaultRenderers()
 {
@@ -148,9 +152,51 @@ const std::vector<Renderer> &getRenderers()
 	return _renderers;
 }
 
-void setRenderers(const std::vector<Renderer> &renderers)
+void setRenderers(const std::vector<Renderer> &renderers, bool vulkanFallback)
 {
 	_renderers = renderers;
+	const bool retry = vulkanStartupPending;
+	vulkanStartupPending = false;
+	vulkanFallbackEnabled = vulkanFallback
+		&& std::find(renderers.begin(), renderers.end(), RENDERER_VULKAN) != renderers.end()
+		&& std::find(renderers.begin(), renderers.end(), RENDERER_OPENGL) != renderers.end();
+
+	auto fs = Module::getInstance<filesystem::Filesystem>(Module::M_FILESYSTEM);
+	filesystem::Filesystem::Info info{};
+	if (vulkanFallbackEnabled && (retry || (fs && fs->getInfo(vulkanMarker, info))))
+	{
+		if (fs)
+			fs->remove(vulkanMarker);
+		_renderers = {RENDERER_OPENGL};
+		vulkanFallbackEnabled = false;
+	}
+}
+
+bool isVulkanStartupPending()
+{
+	return vulkanStartupPending;
+}
+
+void setVulkanStartupPending(bool pending)
+{
+	if (!vulkanFallbackEnabled || vulkanStartupPending == pending)
+		return;
+
+	vulkanStartupPending = pending;
+	auto fs = Module::getInstance<filesystem::Filesystem>(Module::M_FILESYSTEM);
+	if (!fs)
+		return;
+
+	// Keep the in-process retry available even with a read-only save directory.
+	try
+	{
+		if (pending)
+			fs->write(vulkanMarker, "1", 1);
+		else
+			fs->remove(vulkanMarker);
+	}
+	catch (const love::Exception &)
+	{}
 }
 
 void setLowPowerPreferred(bool preferred)
@@ -181,7 +227,11 @@ Graphics *Graphics::createInstance()
 
 #ifdef LOVE_GRAPHICS_VULKAN
 			if (r == RENDERER_VULKAN)
+			{
+				setVulkanStartupPending(true);
 				std::tie(instance, err) = vulkan::createInstance();
+				setVulkanStartupPending(false);
+			}
 #endif
 			if (r == RENDERER_OPENGL)
 				std::tie(instance, err) = opengl::createInstance();

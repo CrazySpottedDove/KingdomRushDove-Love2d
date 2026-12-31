@@ -459,7 +459,7 @@ static int w__setRenderers(lua_State *L)
 	luaL_checktype(L, 1, LUA_TTABLE);
 	for (size_t i = 1; i <= love::luax_objlen(L, 1); i++)
 	{
-		lua_rawgeti(L, -1, (int) i);
+		lua_rawgeti(L, 1, (int) i);
 		const char *str = luaL_checkstring(L, -1);
 
 		love::graphics::Renderer r;
@@ -469,9 +469,19 @@ static int w__setRenderers(lua_State *L)
 		lua_pop(L, 1);
 	}
 
-	love::graphics::setRenderers(renderers);
+	love::graphics::setRenderers(renderers, love::luax_optboolean(L, 2, false));
 #endif
 	return 0;
+}
+
+static int w__isVulkanStartupPending(lua_State *L)
+{
+#ifdef LOVE_ENABLE_GRAPHICS
+	love::luax_pushboolean(L, love::graphics::isVulkanStartupPending());
+#else
+	love::luax_pushboolean(L, false);
+#endif
+	return 1;
 }
 
 static int w__setLowPowerPreferred(lua_State *L)
@@ -700,6 +710,9 @@ int luaopen_love(lua_State *L)
 
 	lua_pushcfunction(L, w__setRenderers);
 	lua_setfield(L, -2, "_setRenderers");
+
+	lua_pushcfunction(L, w__isVulkanStartupPending);
+	lua_setfield(L, -2, "_isVulkanStartupPending");
 
 	lua_pushcfunction(L, w__setLowPowerPreferred);
 	lua_setfield(L, -2, "_setLowPowerPreferred");

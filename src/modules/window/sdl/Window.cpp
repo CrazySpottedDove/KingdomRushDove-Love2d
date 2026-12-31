@@ -623,6 +623,8 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 #endif
 
 		love_startupMark("window.begin");
+		if (renderer == graphics::RENDERER_VULKAN)
+			graphics::setVulkanStartupPending(true);
 		if (!createWindowAndContext(x, y, width, height, createflags, renderer))
 			return false;
 
@@ -720,6 +722,9 @@ bool Window::setWindow(int width, int height, WindowSettings *settings)
 #endif
 
 	SDL_SyncWindow(window);
+
+	if (needsetmode && renderer == graphics::RENDERER_VULKAN)
+		graphics::setVulkanStartupPending(false);
 
 	return true;
 }
