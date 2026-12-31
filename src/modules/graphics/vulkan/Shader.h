@@ -244,6 +244,7 @@ private:
 	UniformInfo *builtinUniformInfo[BUILTIN_MAX_ENUM];
 
 	std::unique_ptr<StreamBuffer> uniformBufferObjectBuffer;
+	VkDescriptorBufferInfo lastUniformInfo{};
 	std::vector<uint8> localUniformData;
 	std::vector<uint8> localUniformStagingData;
 	uint32_t localUniformLocation = 0;

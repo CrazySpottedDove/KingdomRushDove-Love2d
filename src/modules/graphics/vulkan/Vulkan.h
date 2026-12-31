@@ -51,6 +51,14 @@ struct TextureFormat
 
 constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 
+// Reusing bindings reduced command counts but gave inconsistent frame
+// times on Android. Keep recording each draw there.
+#ifdef LOVE_ANDROID
+constexpr bool REUSE_DRAW_STATE = false;
+#else
+constexpr bool REUSE_DRAW_STATE = true;
+#endif
+
 class Vulkan
 {
 public:

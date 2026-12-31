@@ -366,6 +366,7 @@ void Shader::newFrame(uint64 graphicsFrameIndex)
 {
 	currentDescriptorSet = VK_NULL_HANDLE;
 	resourceDescriptorsDirty = true;
+	lastUniformInfo.buffer = VK_NULL_HANDLE;
 
 	descriptorPools->newFrame(graphicsFrameIndex);
 }
@@ -381,12 +382,19 @@ void Shader::cmdPushDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBind
 		if (builtinUniformDataOffset.hasValue)
 		{
 			auto builtinData = vgfx->getCurrentBuiltinUniformData();
-			auto dst = (BuiltinUniformData *) (localUniformData.data() + builtinUniformDataOffset.value);
-			memcpy(dst, &builtinData, sizeof(builtinData));
+			auto dst = localUniformData.data() + builtinUniformDataOffset.value;
+			if (!REUSE_DRAW_STATE || !lastUniformInfo.buffer || memcmp(dst, &builtinData, sizeof(builtinData)) != 0)
+			{
+				memcpy(dst, &builtinData, sizeof(builtinData));
+				lastUniformInfo.buffer = VK_NULL_HANDLE;
+			}
 		}
 
-		VkDescriptorBufferInfo info = {};
-		vgfx->mapLocalUniformData(localUniformData.data(), localUniformData.size(), info);
+		// The uniform stream is append-only within a frame. Texture changes
+		// alone do not require another upload or a new dynamic offset.
+		if (!REUSE_DRAW_STATE || !lastUniformInfo.buffer)
+			vgfx->mapLocalUniformData(localUniformData.data(), localUniformData.size(), lastUniformInfo);
+		const auto &info = lastUniformInfo;
 
 		// This is a dynamic uniform buffer, so the offset is specified in BindDescriptorSets
 		// and it only needs to update the descriptor sets if the buffer changes.
@@ -410,12 +418,12 @@ void Shader::cmdPushDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBind
 
 		for (int i = 0; i < info.count; i++)
 		{
-			auto vkTexture = dynamic_cast<Texture*>(activeTextures[info.resourceIndex + i]);
+			auto texture = activeTextures[info.resourceIndex + i];
 
-			if (vkTexture == nullptr)
+			if (texture == nullptr)
 				throw love::Exception("uniform variable %s is not set.", info.name.c_str());
 
-			auto sampler = (VkSampler)vkTexture->getSamplerHandle();
+			auto sampler = (VkSampler)texture->getSamplerHandle();
 
 			VkDescriptorImageInfo &imageInfo = descriptorImages[info.bindingStartIndex + i];
 			if (sampler != imageInfo.sampler)
@@ -482,6 +490,7 @@ void Shader::updateUniform(const UniformInfo *info, int count)
 		size_t offset = (const uint8*)info->data - localUniformStagingData.data();
 		uint8 *dst = localUniformData.data() + offset;
 		copyToUniformBuffer(info, info->data, dst, count);
+		lastUniformInfo.buffer = VK_NULL_HANDLE;
 	}
 }
 
@@ -1162,14 +1171,16 @@ void Shader::setMainTex(graphics::Texture *texture)
 	if (u != nullptr)
 	{
 		auto prevtexture = activeTextures[u->resourceIndex];
+		if (texture == prevtexture)
+			return;
+
 		if (texture != nullptr)
 			texture->retain();
 		if (prevtexture)
 			prevtexture->release();
 		activeTextures[u->resourceIndex] = texture;
 
-		if (texture != prevtexture)
-			setTextureDescriptor(u, texture, 0);
+		setTextureDescriptor(u, texture, 0);
 	}
 }
 

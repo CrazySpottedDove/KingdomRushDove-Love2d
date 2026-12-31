@@ -432,6 +432,10 @@ private:
 	std::unordered_map<VkFramebuffer, bool> framebufferUsages;
 	std::unordered_map<uint64, VkSampler> samplers;
 	std::unordered_map<uint64, SharedDescriptorPoolsRef> sharedDescriptorPools;
+	VkBuffer boundQuadIndices = VK_NULL_HANDLE;
+	VkBuffer boundVertexBuffer = VK_NULL_HANDLE;
+	VkDeviceSize boundVertexOffset = 0;
+	CullMode boundCullMode = CULL_MAX_ENUM;
 	VkCommandPool commandPool = VK_NULL_HANDLE;
 	std::vector<VkCommandBuffer> commandBuffers;
 	std::vector<VkSemaphore> imageAvailableSemaphores;

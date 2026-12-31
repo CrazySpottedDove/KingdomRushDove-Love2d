@@ -1022,6 +1022,7 @@ void Graphics::draw(const DrawIndexedCommand &cmd)
 	if (!prepareBarrier(dstAccessMask, dstStageMask))
 		return;
 
+	boundQuadIndices = VK_NULL_HANDLE;
 	vkCmdBindIndexBuffer(
 		commandBuffers.at(currentFrame),
 		(VkBuffer) cmd.indexBuffer->getHandle(),
@@ -1065,12 +1066,12 @@ void Graphics::drawQuads(int start, int count, VertexAttributesID attributesID, 
 	if (!prepareBarrier(dstAccessMask, dstStageMask))
 		return;
 
-
-	vkCmdBindIndexBuffer(
-		commandBuffers.at(currentFrame),
-		(VkBuffer)quadIndexBuffer->getHandle(),
-		0,
-		Vulkan::getVulkanIndexBufferType(INDEX_UINT16));
+	auto indices = (VkBuffer) quadIndexBuffer->getHandle();
+	if (!REUSE_DRAW_STATE || indices != boundQuadIndices)
+	{
+		vkCmdBindIndexBuffer(commandBuffers.at(currentFrame), indices, 0, VK_INDEX_TYPE_UINT16);
+		boundQuadIndices = indices;
+	}
 
 	int baseVertex = start * 4;
 
@@ -1608,6 +1609,10 @@ void Graphics::startRecordingGraphicsCommands()
 	if (result != VK_SUCCESS)
 		throw love::Exception("Failed to begin recording Vulkan command buffer: %s", Vulkan::getErrorString(result));
 
+	// A restart after a synchronous readback also needs fresh bindings.
+	boundQuadIndices = VK_NULL_HANDLE;
+	boundVertexBuffer = VK_NULL_HANDLE;
+	boundCullMode = CULL_MAX_ENUM;
 	initDynamicState();
 
 	// This must be done after vkBeginCommandBuffer (since newTexture needs an
@@ -2812,7 +2817,11 @@ void Graphics::prepareDraw(VertexAttributesID attributesID, const BufferBindings
 
 	if (optionalDeviceExtensions.extendedDynamicState)
 	{
-		vkCmdSetCullModeEXT(commandBuffers.at(currentFrame), Vulkan::getCullMode(cullmode));
+		if (!REUSE_DRAW_STATE || boundCullMode != cullmode)
+		{
+			vkCmdSetCullModeEXT(commandBuffers.at(currentFrame), Vulkan::getCullMode(cullmode));
+			boundCullMode = cullmode;
+		}
 		pipeline = s->getCachedGraphicsPipeline(this, configuration.core);
 	}
 	else
@@ -2858,8 +2867,15 @@ void Graphics::prepareDraw(VertexAttributesID attributesID, const BufferBindings
 		allbits >>= 1;
 	}
 
+	if (REUSE_DRAW_STATE && buffercount == 1 && boundVertexBuffer == vkbuffers[0] && boundVertexOffset == vkoffsets[0])
+		return;
+
 	if (buffercount > 0)
+	{
 		vkCmdBindVertexBuffers(commandBuffers.at(currentFrame), VERTEX_BUFFER_BINDING_START, buffercount, vkbuffers, vkoffsets);
+		boundVertexBuffer = vkbuffers[0];
+		boundVertexOffset = vkoffsets[0];
+	}
 }
 
 bool Graphics::prepareBarrier(VkAccessFlags &dstAccessMask, VkPipelineStageFlags &dstStageMask)

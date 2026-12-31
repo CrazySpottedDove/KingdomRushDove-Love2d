@@ -29,6 +29,33 @@ local function render(draw, shader)
 	return G.readbackTexture(canvas):getString(), calls
 end
 
+local function checkUniformReuse()
+	local shader = G.newShader([[
+		extern number gain;
+		vec4 effect(vec4 color, Image tex, vec2 uv, vec2 pixel) {
+			return Texel(tex, uv) * color * gain;
+		}
+	]])
+	local textures = {image(1), image(2)}
+	local function draw(reuse)
+		shader:send("gain", 1)
+		for i, id in ipairs({1, 1, 1, 2, 1, 1}) do
+			local tex = reuse and textures[id] or image(id)
+			local filter = i == 2 and "linear" or "nearest"
+			tex:setFilter(filter, filter)
+			if reuse and i == 3 then shader:send("gain", 0) end
+			if reuse and i == 4 then shader:send("gain", 1) end
+			if reuse or i ~= 3 then
+				G.draw(tex, (i - 1) * 8, 0, 0, 2, 1.5)
+				G.flushBatch()
+			end
+		end
+	end
+	local reference = render(function() draw(false) end, shader)
+	local result = render(function() draw(true) end, shader)
+	assert(result == reference, "a sampler or uniform change was lost between draws")
+end
+
 local function checkAutomaticBatch(textures)
 	local order = {1, 2, 1, 3, 4, 5, 6, 7, 8, 2, 9, 1}
 	local function sprites(separate)
@@ -445,6 +472,7 @@ function love.load(args)
 	local textures = {}
 	for i = 1, 9 do textures[i] = image(i) end
 	checkAutomaticBatch(textures)
+	checkUniformReuse()
 	checkLabels()
 	local batch = G.newMultiSpriteBatch(1, "dynamic")
 	assert(batch:typeOf("SpriteBatch") and batch:isMultiTexture())
