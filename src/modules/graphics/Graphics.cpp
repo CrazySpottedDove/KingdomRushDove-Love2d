@@ -1989,7 +1989,7 @@ void Graphics::dispatchIndirect(Shader *shader, Buffer *indirectargs, int argsin
 		throw love::Exception("Compute shader must have resources bound to all writable texture and buffer variables.");
 }
 
-uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings)
+StreamBuffer *Graphics::getSpriteStream(size_t bytes)
 {
 	// An explicit SpriteBatch:flush can occur while automatic draws are mapped.
 	// Keep a separate stream so neither one has to interrupt the other.
@@ -2009,10 +2009,16 @@ uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBind
 		++spriteStreamGeneration;
 	}
 
-	auto map = spriteStream->map(bytes);
+	return spriteStream;
+}
+
+uint64 Graphics::uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings)
+{
+	auto stream = getSpriteStream(bytes);
+	auto map = stream->map(bytes);
 	memcpy(map.data, data, bytes);
-	bindings.set(0, spriteStream, spriteStream->unmap(bytes));
-	spriteStream->markUsed(bytes);
+	bindings.set(0, stream, stream->unmap(bytes));
+	stream->markUsed(bytes);
 	return spriteStreamGeneration;
 }
 

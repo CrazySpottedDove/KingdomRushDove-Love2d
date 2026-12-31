@@ -74,6 +74,8 @@ public:
 	int registerFrame(Texture *tex, Quad *quad);
 	void clearFrames();
 	void addBuffer(const void *data, int count);
+	// Draw immediately without retaining the commands.
+	void drawBuffer(const void *data, int count);
 
 	void clear();
 
@@ -131,6 +133,7 @@ private:
 	int addWithLayer(int layer, Quad *quad, const Matrix4 &m, int index);
 	void updateTextureSlots();
 	void drawMulti(Graphics *gfx, int start, int count);
+	void drawGroups(Graphics *gfx, int start = 0);
 
 	struct AttachedAttribute
 	{

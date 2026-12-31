@@ -18,12 +18,12 @@ for i = 1, 16 do
 end
 local target = G.newCanvas(480, 240)
 local now = love.timer.getTime
-for _, mode in ipairs({"upload", "single", "mixed", "canvas"}) do
+for _, mode in ipairs({"upload", "single", "mixed", "canvas", "retained", "direct", "direct-mixed"}) do
 	for i = 0, count - 1 do
 		local c = commands[i]
 		if mode == "single" then
 			c.frame = 1
-		elseif mode == "mixed" then
+		elseif mode == "mixed" or mode == "direct-mixed" then
 			c.frame = math.floor(i / 8) % 16 + 1
 		else
 			c.frame = i % 8 + 1
@@ -34,15 +34,21 @@ for _, mode in ipairs({"upload", "single", "mixed", "canvas"}) do
 		c.r, c.g, c.b, c.a = 1, 1, 1, 1
 	end
 
+	local direct = mode == "direct" or mode == "direct-mixed"
+	batch:clear()
 	local samples = {}
 	for frame = 1, 52 do
 		if mode == "canvas" then G.setCanvas(target) end
 		G.clear()
 		local start = now()
 		for j = 1, repeats do
-			batch:clear()
-			batch:addBuffer(data, count)
-			if mode == "upload" then batch:flush() else G.draw(batch) end
+			if direct then
+				batch:drawBuffer(data, count)
+			else
+				batch:clear()
+				batch:addBuffer(data, count)
+				if mode == "upload" then batch:flush() else G.draw(batch) end
+			end
 		end
 		local us = (now() - start) * 1e6 / repeats
 		if mode == "canvas" then G.setCanvas() end

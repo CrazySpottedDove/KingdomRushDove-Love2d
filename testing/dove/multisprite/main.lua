@@ -112,12 +112,16 @@ local function checkBuffer(textures, shader)
 	assert(batch:getCount() == 0)
 	for _, count in ipairs({-1, 0.5, #textures + 1, 1e20}) do
 		assert(not pcall(batch.addBuffer, batch, data, count))
+		assert(not pcall(batch.drawBuffer, batch, data, count))
 	end
 	assert(not pcall(batch.addBuffer, batch, "invalid", 1))
 	local single = G.newSpriteBatch(textures[1], 1)
 	assert(not pcall(single.registerFrame, single, textures[1], quad))
 	assert(not pcall(single.addBuffer, single, data, 1))
+	assert(not pcall(single.drawBuffer, single, data, 1))
+	batch:drawBuffer(data, 0)
 	batch:addBuffer(data, 1)
+	assert(not pcall(batch.drawBuffer, batch, data, 1))
 	local saved = commands[1].frame
 	for _, id in ipairs({0, #textures + 1}) do
 		commands[1].frame = id
@@ -126,6 +130,24 @@ local function checkBuffer(textures, shader)
 	end
 	commands[1].frame = saved
 	batch:clear()
+	commands[1].frame = 0
+	assert(not pcall(batch.drawBuffer, batch, data, 2))
+	commands[1].frame = saved
+	G.push()
+	G.translate(1, 1)
+	for _, custom in ipairs({false, shader}) do
+		local expected, draws = render(function() G.draw(reference) end, custom or nil)
+		local actual, calls = render(function() batch:drawBuffer(data, #textures) end, custom or nil)
+		assert(actual == expected and calls == draws and batch:getCount() == 0, "immediate sprites differ")
+	end
+	G.pop()
+	local canvas = G.newCanvas(4, 8, {dpiscale = 1})
+	local original = commands[1].frame
+	commands[1].frame = batch:registerFrame(canvas, quad)
+	G.setCanvas(canvas)
+	assert(not pcall(batch.drawBuffer, batch, data, 2))
+	G.setCanvas()
+	commands[1].frame = original
 	batch:addBuffer(data, #textures)
 	assert(batch:getCount() == #textures and batch:getColor() == 0.5)
 	batch:clearFrames()

@@ -917,6 +917,7 @@ public:
 
 	// Zero means this backend uses persistent SpriteBatch buffers.
 	uint64 getSpriteStreamGeneration() const { return spriteStreamGeneration; }
+	StreamBuffer *getSpriteStream(size_t bytes);
 	uint64 uploadSpriteVertices(const void *data, size_t bytes, BufferBindings &bindings);
 
 	static void flushBatchedDrawsGlobal();

@@ -52,6 +52,12 @@ struct SpriteBatch::MultiTexture
 		StrongRef<Texture> texture;
 		StrongRef<Quad> quad;
 	};
+	struct Group
+	{
+		Texture *textures[MAX_SPRITE_TEXTURES] = {};
+		int end = 0;
+	};
+	std::vector<Group> groups;
 	std::vector<Frame> frames;
 	StrongRef<Shader> shader;
 	// Submitted frames already keep their textures alive. Only individual
@@ -334,6 +340,36 @@ static inline Colorf clampSpriteColor(const Colorf &c)
 	              std::min(std::max(c.a, 0.0f), 1.0f));
 }
 
+static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd, float slot)
+{
+	const Vector2 *positions = quad->getVertexPositions();
+	const Vector2 *uv = quad->getVertexTexCoords();
+
+	if (cmd.angle == 0 && cmd.kx == 0 && cmd.ky == 0)
+	{
+		float left = cmd.x - cmd.ox * cmd.sx;
+		float top = cmd.y - cmd.oy * cmd.sy;
+		vertices[0].x = vertices[1].x = left;
+		vertices[0].y = vertices[2].y = top;
+		vertices[2].x = vertices[3].x = left + positions[2].x * cmd.sx;
+		vertices[1].y = vertices[3].y = top + positions[1].y * cmd.sy;
+	}
+	else
+	{
+		Matrix4 m(cmd.x, cmd.y, cmd.angle, cmd.sx, cmd.sy, cmd.ox, cmd.oy, cmd.kx, cmd.ky);
+		m.transformXY(vertices, positions, 4);
+	}
+
+	Color32 tint = toColor32(clampSpriteColor(Colorf(cmd.r, cmd.g, cmd.b, cmd.a)));
+	for (int j = 0; j < 4; j++)
+	{
+		vertices[j].s = uv[j].x;
+		vertices[j].t = uv[j].y;
+		vertices[j].p = slot;
+		vertices[j].color = tint;
+	}
+}
+
 void SpriteBatch::addBuffer(const void *data, int count)
 {
 	static_assert(sizeof(SpriteCommand) == 56, "Unexpected sprite command layout.");
@@ -370,36 +406,83 @@ void SpriteBatch::addBuffer(const void *data, int count)
 		const auto &frame = multi->frames[cmd.frame - 1];
 		multi->textures.push_back(frame.texture);
 		float slot = (float) multi->assignSlot(frame.texture);
-		const Vector2 *positions = frame.quad->getVertexPositions();
-		const Vector2 *uv = frame.quad->getVertexTexCoords();
-
-		if (cmd.angle == 0 && cmd.kx == 0 && cmd.ky == 0)
-		{
-			float left = cmd.x - cmd.ox * cmd.sx;
-			float top = cmd.y - cmd.oy * cmd.sy;
-			vertices[0].x = vertices[1].x = left;
-			vertices[0].y = vertices[2].y = top;
-			vertices[2].x = vertices[3].x = left + positions[2].x * cmd.sx;
-			vertices[1].y = vertices[3].y = top + positions[1].y * cmd.sy;
-		}
-		else
-		{
-			Matrix4 m(cmd.x, cmd.y, cmd.angle, cmd.sx, cmd.sy, cmd.ox, cmd.oy, cmd.kx, cmd.ky);
-			m.transformXY(vertices, positions, 4);
-		}
-
-		Color32 tint = toColor32(clampSpriteColor(Colorf(cmd.r, cmd.g, cmd.b, cmd.a)));
-		for (int j = 0; j < 4; j++)
-		{
-			vertices[j].s = uv[j].x;
-			vertices[j].t = uv[j].y;
-			vertices[j].p = slot;
-			vertices[j].color = tint;
-		}
+		writeSprite(vertices, frame.quad, cmd, slot);
 	}
 
 	modified_sprites.encapsulate(next, count);
 	next = end;
+}
+
+void SpriteBatch::drawBuffer(const void *data, int count)
+{
+	if (!multi || next != 0 || !attached_attributes.empty() || range_count > 0)
+		throw love::Exception("drawBuffer requires an empty multi-texture SpriteBatch without attributes or a draw range.");
+	if (count < 0 || (size_t) count > INT_MAX / (4 * sizeof(XYf_STPf_RGBAub)))
+		throw love::Exception("Invalid SpriteBatch command count.");
+	if (!count)
+		return;
+
+	auto gfx = Module::getInstance<Graphics>(Module::M_GRAPHICS);
+	gfx->flushBatchedDraws();
+	bool custom = gfx->getShader() != nullptr;
+	bool canvas = gfx->isRenderTargetActive();
+	if (array_buf && count > size)
+		setBufferSize(count);
+	if (!attributesID.isValid() || multi->customAttributes != custom)
+	{
+		multi->customAttributes = custom;
+		updateVertexAttributes(gfx);
+	}
+
+	// One-shot submission can write directly to the frame's stream. Never read
+	// back the mapped vertices to find batch boundaries (even on discrete GPUs).
+	size_t bytes = count * 4 * vertex_stride;
+	auto &groups = multi->groups;
+	groups.clear();
+	auto stream = array_buf ? nullptr : gfx->getSpriteStream(bytes);
+	auto vertices = (XYf_STPf_RGBAub *) (stream ? stream->map(bytes).data : vertex_data);
+	const auto *source = (const uint8 *) data;
+	int limit = custom ? 1 : MAX_SPRITE_TEXTURES;
+	int used = 0;
+	groups.emplace_back();
+	auto group = &groups.back();
+	for (int i = 0; i < count; i++, vertices += 4)
+	{
+		SpriteCommand cmd;
+		memcpy(&cmd, source + i * sizeof(cmd), sizeof(cmd));
+		if (cmd.frame == 0 || cmd.frame > multi->frames.size())
+			throw love::Exception("Invalid SpriteBatch frame ID at command %d.", i + 1);
+		const auto &frame = multi->frames[cmd.frame - 1];
+		Texture *tex = frame.texture;
+		int slot = 0;
+		while (slot < used && group->textures[slot] != tex)
+			slot++;
+		if (slot == used)
+		{
+			if (canvas && gfx->isRenderTargetActive(tex))
+				throw love::Exception("Cannot sample a texture while it is an active Canvas.");
+			if (used == limit)
+			{
+				group->end = i;
+				groups.emplace_back();
+				group = &groups.back();
+				used = slot = 0;
+			}
+			group->textures[used++] = tex;
+		}
+		writeSprite(vertices, frame.quad, cmd, (float) slot);
+	}
+	group->end = count;
+
+	if (stream)
+	{
+		bufferBindings.set(0, stream, stream->unmap(bytes));
+		stream->markUsed(bytes);
+	}
+	else
+		array_buf->fill(0, bytes, vertex_data);
+
+	drawGroups(gfx);
 }
 
 void SpriteBatch::clear()
@@ -691,18 +774,38 @@ void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
 		}
 	}
 
+	const auto vertices = (const XYf_STPf_RGBAub *) vertex_data;
+	auto &groups = multi->groups;
+	groups.clear();
+	int first = start;
+	while (start < end)
+	{
+		groups.emplace_back();
+		auto &group = groups.back();
+		for (; start < end; start++)
+		{
+			int slot = multi->customAttributes ? 0 : (int) vertices[4*start].p;
+			Texture *tex = multi->textures[start];
+			if (group.textures[slot] && group.textures[slot] != tex)
+				break;
+			group.textures[slot] = tex;
+		}
+		group.end = start;
+	}
+	drawGroups(gfx, first);
+}
+
+void SpriteBatch::drawGroups(Graphics *gfx, int start)
+{
 	// A user shader expects an ordinary MainTex and two-component UVs.
 	if (multi->customAttributes)
 	{
-		while (start < end)
+		for (const auto &group : multi->groups)
 		{
-			Texture *tex = multi->textures[start];
-			int stop = start + 1;
-			while (stop < end && multi->textures[stop] == tex)
-				stop++;
+			Texture *tex = group.textures[0];
 			Shader::current->validateDrawState(gfx, PRIMITIVE_TRIANGLES, tex);
-			gfx->drawQuads(start, stop - start, attributesID, bufferBindings, tex);
-			start = stop;
+			gfx->drawQuads(start, group.end - start, attributesID, bufferBindings, tex);
+			start = group.end;
 		}
 		return;
 	}
@@ -723,24 +826,13 @@ void SpriteBatch::drawMulti(Graphics *gfx, int start, int count)
 		}
 	} restore{shader, uniform};
 
-	const auto vertices = (const XYf_STPf_RGBAub *) vertex_data;
 	Texture *fallback = gfx->getTextureOrDefaultForActiveShader(nullptr);
-	while (start < end)
+	for (auto &group : multi->groups)
 	{
-		Texture *slots[MAX_SPRITE_TEXTURES] = {};
-		int stop = start;
-		for (; stop < end; stop++)
-		{
-			int slot = (int) vertices[4*stop].p;
-			Texture *tex = multi->textures[stop];
-			if (slots[slot] && slots[slot] != tex)
-				break;
-			slots[slot] = tex;
-		}
-		shader->sendTextures(uniform, slots, MAX_SPRITE_TEXTURES);
+		shader->sendTextures(uniform, group.textures, MAX_SPRITE_TEXTURES);
 		shader->attach();
-		gfx->drawQuads(start, stop - start, attributesID, bufferBindings, fallback);
-		start = stop;
+		gfx->drawQuads(start, group.end - start, attributesID, bufferBindings, fallback);
+		start = group.end;
 	}
 }
 

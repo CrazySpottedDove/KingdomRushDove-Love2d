@@ -105,7 +105,8 @@ static int w_SpriteBatch_clearFrames(lua_State *L)
 	return luax_catchexcept(L, [&]() { t->clearFrames(); });
 }
 
-static int w_SpriteBatch_addBuffer(lua_State *L)
+template <void (SpriteBatch::*submit)(const void *, int)>
+static int w_SpriteBatch_submitBuffer(lua_State *L)
 {
 	SpriteBatch *t = luax_checkspritebatch(L, 1);
 	auto buffer = data::luax_checkbytedata(L, 2);
@@ -114,7 +115,7 @@ static int w_SpriteBatch_addBuffer(lua_State *L)
 		|| (size_t) count > buffer->getSize() / sizeof(SpriteBatch::SpriteCommand))
 		return luaL_argerror(L, 3, "expected a whole number of sprite commands within the ByteData");
 
-	return luax_catchexcept(L, [&]() { t->addBuffer(buffer->getData(), (int) count); });
+	return luax_catchexcept(L, [&]() { (t->*submit)(buffer->getData(), (int) count); });
 }
 
 int w_SpriteBatch_add(lua_State *L)
@@ -320,7 +321,8 @@ static const luaL_Reg w_SpriteBatch_functions[] =
 	{ "add", w_SpriteBatch_add },
 	{ "registerFrame", w_SpriteBatch_registerFrame },
 	{ "clearFrames", w_SpriteBatch_clearFrames },
-	{ "addBuffer", w_SpriteBatch_addBuffer },
+	{ "addBuffer", w_SpriteBatch_submitBuffer<&SpriteBatch::addBuffer> },
+	{ "drawBuffer", w_SpriteBatch_submitBuffer<&SpriteBatch::drawBuffer> },
 	{ "set", w_SpriteBatch_set },
 	{ "addLayer", w_SpriteBatch_addLayer },
 	{ "setLayer", w_SpriteBatch_setLayer },
