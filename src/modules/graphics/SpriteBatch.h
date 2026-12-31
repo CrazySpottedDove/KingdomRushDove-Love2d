@@ -107,7 +107,7 @@ public:
 	void setTexture(Texture *newtexture, int index);
 	Texture *getTexture(int index) const;
 	bool isMultiTexture() const { return multi != nullptr; }
-	static std::string getMultiTextureCode();
+	static std::string getMultiTextureCode(bool indexed);
 
 	/**
 	 * Set the current color for this SpriteBatch. The sprites added after this

@@ -880,6 +880,8 @@ void Shader::sendTextures(const UniformInfo *info, Texture **textures, int count
 
 	count = std::min(count, info->count);
 
+	// All unused slots in a sampler array share the same default texture.
+	Texture *fallback = nullptr;
 	for (int i = 0; i < count; i++)
 	{
 		love::graphics::Texture *tex = textures[i];
@@ -892,19 +894,24 @@ void Shader::sendTextures(const UniformInfo *info, Texture **textures, int count
 		}
 		else
 		{
-			auto gfx = Module::getInstance<love::graphics::Graphics>(Module::M_GRAPHICS);
-			tex = gfx->getDefaultTexture(info->textureType, info->dataBaseType, info->isDepthSampler);
+			if (!fallback)
+			{
+				auto gfx = Module::getInstance<love::graphics::Graphics>(Module::M_GRAPHICS);
+				fallback = gfx->getDefaultTexture(info->textureType, info->dataBaseType, info->isDepthSampler);
+			}
+			tex = fallback;
 		}
 
-		tex->retain();
+		auto &active = activeTextures[info->resourceIndex + i];
+		if (active != tex)
+		{
+			tex->retain();
+			if (active)
+				active->release();
+			active = tex;
+		}
 
-		int resourceindex = info->resourceIndex + i;
-
-		if (activeTextures[resourceindex] != nullptr)
-			activeTextures[resourceindex]->release();
-
-		activeTextures[resourceindex] = tex;
-
+		// Even the same texture can have a new backend handle after a reload.
 		applyTexture(info, i, tex, basetype, isdefault);
 	}
 }

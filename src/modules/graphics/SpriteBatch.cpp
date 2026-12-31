@@ -126,6 +126,7 @@ struct SpriteBatch::MultiTexture
 	// Append-only batches can write their final slots along with the UVs.
 	// An edit can shift every later slot, so defer that rebuild to flush().
 	Texture *slots[MAX_SPRITE_TEXTURES];
+	int limit = DEFAULT_SPRITE_TEXTURES;
 	int used = 0;
 	bool slotsValid = true;
 
@@ -138,7 +139,7 @@ struct SpriteBatch::MultiTexture
 			if (slots[slot] == tex)
 				return slot;
 		}
-		if (used == MAX_SPRITE_TEXTURES)
+		if (used == limit)
 			used = 0;
 		slots[used] = tex;
 		return used++;
@@ -159,11 +160,15 @@ struct SpriteBatch::MultiTexture
 	}
 };
 
-std::string SpriteBatch::getMultiTextureCode()
+std::string SpriteBatch::getMultiTextureCode(bool indexed)
 {
-	// GLES 3 requires constant sampler indices. Compute gradients before the
-	// branch so mipmapped textures also work in non-uniform control flow.
-	std::string code = "uniform Image SpriteTextures[" + std::to_string(MAX_SPRITE_TEXTURES) + R"(];
+	// Different primitives in a subgroup can sample different textures.
+	// Keep explicit gradients for mipmaps on both paths.
+	int limit = indexed ? MAX_SPRITE_TEXTURES : DEFAULT_SPRITE_TEXTURES;
+	std::string code;
+	if (indexed)
+		code = "#pragma language glsl4\n#extension GL_EXT_nonuniform_qualifier : require\n";
+	code += "uniform Image SpriteTextures[" + std::to_string(limit) + R"(];
 void effect()
 {
 	highp vec2 uv = VaryingTexCoord.st;
@@ -171,13 +176,19 @@ void effect()
 	int slot = int(VaryingTexCoord.z + 0.5);
 	vec4 color;
 )";
-	for (int i = 0; i < MAX_SPRITE_TEXTURES; i++)
+	if (indexed)
+		code += "color = textureGrad(SpriteTextures[nonuniformEXT(slot)], uv, dx, dy);\n";
+	else
 	{
-		if (i > 0)
-			code += "else ";
-		if (i + 1 < MAX_SPRITE_TEXTURES)
-			code += "if (slot == " + std::to_string(i) + ") ";
-		code += "color = textureGrad(SpriteTextures[" + std::to_string(i) + "], uv, dx, dy);\n";
+		// GLES 3 requires constant sampler indices.
+		for (int i = 0; i < limit; i++)
+		{
+			if (i > 0)
+				code += "else ";
+			if (i + 1 < limit)
+				code += "if (slot == " + std::to_string(i) + ") ";
+			code += "color = textureGrad(SpriteTextures[" + std::to_string(i) + "], uv, dx, dy);\n";
+		}
 	}
 	return code + "love_PixelColor = color * VaryingColor;\n}\n";
 }
@@ -202,6 +213,7 @@ SpriteBatch::SpriteBatch(Graphics *gfx, Texture *texture, int size, BufferDataUs
 	{
 		multi.reset(new MultiTexture);
 		multi->shader.set(multiShader);
+		multi->limit = multiShader->getUniformInfo("SpriteTextures")->count;
 		multi->textures.reserve(size);
 	}
 	else if (texture == nullptr)
@@ -665,7 +677,7 @@ void SpriteBatch::drawCommands(int count, const ReadCommand &read)
 	auto stream = array_buf ? nullptr : gfx->getSpriteStream(bytes);
 	auto vertices = (XYf_STPf_RGBAub *) (stream ? stream->map(bytes).data : vertex_data);
 	int written = 0;
-	int limit = custom ? 1 : MAX_SPRITE_TEXTURES;
+	int limit = custom ? 1 : multi->limit;
 	int used = 0;
 	groups.emplace_back();
 	auto group = &groups.back();
@@ -1050,14 +1062,14 @@ void SpriteBatch::drawGroups(Graphics *gfx, int start)
 			Shader::attachDefault(Shader::STANDARD_DEFAULT);
 			// The shared shader must not keep the last batch's atlases alive.
 			Texture *empty[MAX_SPRITE_TEXTURES] = {};
-			shader->sendTextures(uniform, empty, MAX_SPRITE_TEXTURES);
+			shader->sendTextures(uniform, empty, uniform->count);
 		}
 	} restore{shader, uniform};
 
 	Texture *fallback = gfx->getTextureOrDefaultForActiveShader(nullptr);
 	for (auto &group : multi->groups)
 	{
-		shader->sendTextures(uniform, group.textures, MAX_SPRITE_TEXTURES);
+		shader->sendTextures(uniform, group.textures, uniform->count);
 		shader->attach();
 		gfx->drawQuads(start, group.end - start, attributesID, bufferBindings, fallback);
 		start = group.end;

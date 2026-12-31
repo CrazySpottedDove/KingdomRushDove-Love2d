@@ -401,8 +401,20 @@ love::graphics::SpriteBatch *Graphics::newSpriteBatch(Texture *texture, int size
 
 Shader *Graphics::getMultiSpriteShader()
 {
+	if (!multiSpriteShader && nativeSpriteIndexing)
+	{
+		try
+		{
+			multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(true)}, {}), Acquire::NORETAIN);
+		}
+		catch (love::Exception &)
+		{
+			// Keep the portable shader available if the driver rejects indexing.
+			nativeSpriteIndexing = false;
+		}
+	}
 	if (!multiSpriteShader)
-		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode()}, {}), Acquire::NORETAIN);
+		multiSpriteShader.set(newShader({SpriteBatch::getMultiTextureCode(false)}, {}), Acquire::NORETAIN);
 	return multiSpriteShader;
 }
 
@@ -2119,7 +2131,8 @@ Graphics::BatchedVertexData Graphics::requestBatchedDraw(const BatchedDrawComman
 			slot = 1;
 			while (slot < state.textureCount && state.extraTextures[slot - 1] != cmd.texture)
 				++slot;
-			shouldflush = !autoBatchSupported || slot == MAX_SPRITE_TEXTURES;
+			int limit = nativeSpriteIndexing ? MAX_SPRITE_TEXTURES : DEFAULT_SPRITE_TEXTURES;
+			shouldflush = !autoBatchSupported || slot == limit;
 		}
 		else
 			shouldflush = true;

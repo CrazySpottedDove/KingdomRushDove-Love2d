@@ -3,7 +3,7 @@ local G = love.graphics
 local function imageData(i)
 	local data = love.image.newImageData(4 + math.floor((i-1) / 3), 8)
 	data:mapPixel(function(x, y)
-		return i / 10, x / 16, y / 8, 0.75
+		return i / 18, x / 16, y / 8, 0.75
 	end)
 	return data
 end
@@ -56,7 +56,30 @@ local function checkUniformReuse()
 	assert(result == reference, "a sampler or uniform change was lost between draws")
 end
 
-local function checkAutomaticBatch(textures)
+local function checkTextureLimit(textures)
+	local batch = G.newMultiSpriteBatch(17, "stream")
+	local function draw(n, separate)
+		for i = 1, n do
+			G.draw(textures[i], 2*i, 1)
+			if separate then G.flushBatch() end
+		end
+	end
+	local _, calls = render(function() draw(16, false) end)
+	local limit = calls == 1 and 16 or 8
+	assert(limit == 8 or G.getRendererInfo() == "Vulkan")
+	for _, n in ipairs({8, 9, 16, 17}) do
+		batch:clear()
+		for i = 1, n do batch:add(textures[i], 2*i, 1) end
+		local reference = render(function() draw(n, true) end)
+		local auto, autoCalls = render(function() draw(n, false) end)
+		local explicit, explicitCalls = render(function() G.draw(batch) end)
+		assert(auto == reference and explicit == reference, "slot overflow changed pixels at " .. n)
+		assert(autoCalls == math.ceil(n / limit) and explicitCalls == autoCalls, "wrong draw count at " .. n)
+	end
+	return limit
+end
+
+local function checkAutomaticBatch(textures, limit)
 	local order = {1, 2, 1, 3, 4, 5, 6, 7, 8, 2, 9, 1}
 	local function sprites(separate)
 		for i, id in ipairs(order) do
@@ -66,7 +89,7 @@ local function checkAutomaticBatch(textures)
 	end
 	local reference = render(function() sprites(true) end)
 	local actual, calls = render(function() sprites(false) end)
-	assert(actual == reference and calls == 2, "automatic batching changed overlap or slot overflow")
+	assert(actual == reference and calls == math.ceil(9 / limit), "automatic batching changed overlap or slot overflow")
 
 	local function clipped(separate)
 		G.draw(textures[1], 0, 2)
@@ -94,13 +117,13 @@ local function checkAutomaticBatch(textures)
 	collectgarbage("collect")
 	local before = G.getStats().textures
 	local pending = {}
-	for i = 1, 8 do pending[i] = image(i) end
+	for i = 1, limit do pending[i] = image(i) end
 	local drawcalls = G.getStats().drawcalls
 	for _, tex in ipairs(pending) do
 		G.draw(tex)
 		tex:release()
 	end
-	assert(G.getStats().textures == before + 8)
+	assert(G.getStats().textures == before + limit)
 	G.flushBatch()
 	assert(G.getStats().drawcalls == drawcalls + 1)
 	collectgarbage("collect")
@@ -360,7 +383,7 @@ local function checkBuffer(textures, shader)
 	for i, tex in ipairs(textures) do
 		local c = commands[i-1]
 		c.frame = batch:registerFrame(tex, quad)
-		c.x, c.y, c.angle = 5*i - 2, 5, i == 3 and 0.4 or 0
+		c.x, c.y, c.angle = 2*i, 5, i == 3 and 0.4 or 0
 		c.sx, c.sy, c.ox, c.oy = i % 2 == 0 and -1 or 1, 1.1, 1, 2
 		c.kx, c.ky = i == 5 and 0.25 or 0, i == 7 and -0.2 or 0
 		c.r, c.g, c.b, c.a = 1.1, 0.7, i == 2 and -1 or 1, i / 9
@@ -470,8 +493,10 @@ end
 function love.load(args)
 	print(G.getRendererInfo())
 	local textures = {}
-	for i = 1, 9 do textures[i] = image(i) end
-	checkAutomaticBatch(textures)
+	for i = 1, 17 do textures[i] = image(i) end
+	local limit = checkTextureLimit(textures)
+	print("Sprite texture slots", limit)
+	checkAutomaticBatch(textures, limit)
 	checkUniformReuse()
 	checkLabels()
 	local batch = G.newMultiSpriteBatch(1, "dynamic")
@@ -516,9 +541,9 @@ function love.load(args)
 	order[11] = 9
 	batch:add(textures[9], 30, 2)
 	batch:flush()
-	check(2)
+	check(math.ceil(9 / limit))
 	batch:setDrawRange(3, 9)
-	check(2)
+	check(math.ceil(9 / limit))
 	batch:setDrawRange(10, 2)
 	check(1)
 	batch:setDrawRange()
@@ -587,9 +612,9 @@ function love.load(args)
 	collectgarbage("collect")
 	local count = G.getStats().textures
 	stream:clear()
-	for i = 1, 8 do stream:add(image(i)) end
+	for i = 1, limit do stream:add(image(i)) end
 	collectgarbage("collect")
-	assert(G.getStats().textures == count + 8)
+	assert(G.getStats().textures == count + limit)
 	G.draw(stream)
 	stream:clear()
 	collectgarbage("collect")
@@ -607,7 +632,7 @@ function love.load(args)
 		local result = table.concat({
 			"PASS   /   SpriteBatch",
 			renderer .. "   " .. version, vendor .. "   " .. device, "",
-			"8 textures in 1 draw, 9 in 2 draws",
+			("%d textures in 1 draw, %d in 2 draws"):format(limit, limit + 1),
 			"Pixels, custom shader and stream reuse passed.",
 			"Tap to close."
 		}, "\n")

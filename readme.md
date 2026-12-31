@@ -90,7 +90,9 @@ end
 | `batch:setTexture(texture, id)` | 仅替换纹理，保持原来的顶点位置和归一化 UV。尺寸改变时可用 `set` 重建几何。 |
 | `batch:isMultiTexture()` | 新构造器返回的批次为 true，单纹理和数组纹理批次为 false。 |
 
-默认着色器每次最多采样 8 张不同的可读 2D 纹理，可混合尺寸。第 9 张会触发内部分批，保持添加顺序和透明混合顺序。只支持普通 Image 采样，整数纹理、深度比较采样和数组纹理不能混入。批次保留精灵使用的纹理引用，`clear()` 释放这些引用。纹理槽使用 `VertexTexCoord.z`，不能替换该顶点属性。
+默认着色器每批可使用 8 张尺寸不同的可读 2D 纹理。Vulkan 1.2 及以上设备若原生支持采样图像数组的非一致索引，自动合批和多纹理 SpriteBatch 的上限提高到 16 张。索引着色器创建失败时仍使用 8 张。遇到超出上限的新纹理时引擎会按原顺序分批，保持透明混合顺序。
+
+只支持普通 Image 采样，整数纹理、深度比较采样和数组纹理不能混入。批次保留精灵使用的纹理引用，`clear()` 释放这些引用。纹理槽使用 `VertexTexCoord.z`，不能替换该顶点属性。
 
 自定义 Shader 下按连续同纹理的精灵分组，继续使用原有的 `MainTex` 和二维 UV。改变 Shader、混合模式、裁剪区域、Canvas 或其他绘制状态前，先绘制当前批次。批次不会保存每个精灵的图形状态。跨版本插件可以通过 `if love.graphics.newMultiSpriteBatch then ... end` 探测支持。
 
@@ -116,7 +118,7 @@ struct SpriteCommand {
 
 每帧重建的批次建议显式传 `"stream"`。Vulkan 后端为单纹理、数组纹理和多纹理批次共享一块按帧轮换的顶点缓冲区。`flush()` 或首次绘制时只复制已添加的精灵，重复绘制未修改的批次会复用当前帧的切片。修改后重新绘制会追加一个完整快照，因此较少变化、跨帧复用的大批次宜保留 `"dynamic"` 或 `"static"`。调用方无需改变上传或绘制的顺序。
 
-Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 并通过引擎的设备检查。默认配置下，无法创建 Vulkan 后端时引擎会尝试 OpenGL ES。两个后端都支持多纹理接口，着色器使用 8 个常量采样器下标。OpenGL ES 保留自己的缓冲区上传方式。可用 `love.graphics.getRendererInfo()` 确认实际后端。
+Android 版本包含 Vulkan 和 OpenGL ES。Vulkan 需要设备至少支持 1.1 并通过引擎的设备检查。默认配置下，无法创建 Vulkan 后端时引擎会尝试 OpenGL ES。两个后端都支持多纹理接口。OpenGL ES 使用 8 个常量采样器下标，保留自己的缓冲区上传方式。可用 `love.graphics.getRendererInfo()` 确认实际后端。
 
 用调试启动器打开打包为 `.love` 的 [SpriteBatch 自检](testing/dove/multisprite/main.lua)，可以在手机屏幕查看后端、GPU、像素和分批测试结果。若要单独测 GLES，在测试包的 `conf.lua` 内设置 `t.graphics.renderers = {"opengl"}`。
 

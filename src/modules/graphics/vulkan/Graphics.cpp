@@ -2024,7 +2024,33 @@ void Graphics::createLogicalDevice()
 	if (optionalDeviceExtensions.fullscreenExclusive && !optionalInstanceExtensions.surfaceCapabilities2)
 		optionalDeviceExtensions.fullscreenExclusive = false;
 
-	vkGetPhysicalDeviceFeatures(physicalDevice, &supportedDeviceFeatures);
+	// Only select the indexed sprite shader when the device can execute it
+	// natively. Emulated non-uniform sampling can serialize texture accesses.
+	nativeSpriteIndexing = false;
+	if (deviceProperties.apiVersion >= VK_API_VERSION_1_2)
+	{
+		VkPhysicalDeviceDescriptorIndexingFeatures indexing{};
+		indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+		VkPhysicalDeviceFeatures2 features{};
+		features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		features.pNext = &indexing;
+		vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
+		supportedDeviceFeatures = features.features;
+
+		if (indexing.shaderSampledImageArrayNonUniformIndexing)
+		{
+			VkPhysicalDeviceDescriptorIndexingProperties support{};
+			support.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+			VkPhysicalDeviceProperties2 properties{};
+			properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+			properties.pNext = &support;
+			vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
+			nativeSpriteIndexing = support.shaderSampledImageArrayNonUniformIndexingNative;
+		}
+	}
+	else
+		vkGetPhysicalDeviceFeatures(physicalDevice, &supportedDeviceFeatures);
+
 	optionalDeviceFeatures.fillModeNonSolid = supportedDeviceFeatures.fillModeNonSolid;
 	optionalDeviceFeatures.samplerAnisotropy = supportedDeviceFeatures.samplerAnisotropy;
 
@@ -2071,13 +2097,18 @@ void Graphics::createLogicalDevice()
 		createInfo.ppEnabledLayerNames = validationLayers.data();
 	}
 
+	VkPhysicalDeviceDescriptorIndexingFeatures indexing{};
+	indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+	indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 	VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicStateFeatures{};
 	extendedDynamicStateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
 	extendedDynamicStateFeatures.extendedDynamicState = VK_TRUE;
-	extendedDynamicStateFeatures.pNext = nullptr;
+	extendedDynamicStateFeatures.pNext = nativeSpriteIndexing ? &indexing : nullptr;
 
 	if (optionalDeviceExtensions.extendedDynamicState)
 		createInfo.pNext = &extendedDynamicStateFeatures;
+	else if (nativeSpriteIndexing)
+		createInfo.pNext = &indexing;
 
 	VkResult result = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
 	if (result != VK_SUCCESS)
@@ -2821,7 +2852,7 @@ void Graphics::prepareDraw(VertexAttributesID attributesID, const BufferBindings
 	if (!renderPassState.active)
 		startRenderPass();
 
-	auto s = dynamic_cast<Shader*>(Shader::current);
+	auto s = static_cast<Shader *>(Shader::current);
 
 	usedShadersInFrame.insert(s);
 
@@ -2904,7 +2935,7 @@ void Graphics::prepareDraw(VertexAttributesID attributesID, const BufferBindings
 
 bool Graphics::prepareBarrier(VkAccessFlags &dstAccessMask, VkPipelineStageFlags &dstStageMask)
 {
-	auto shader = dynamic_cast<Shader *>(Shader::current);
+	auto shader = static_cast<Shader *>(Shader::current);
 	if (!shader)
 		return false;
 

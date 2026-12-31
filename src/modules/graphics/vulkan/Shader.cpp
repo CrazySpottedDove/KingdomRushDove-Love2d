@@ -1210,7 +1210,8 @@ void Shader::setMainTex(graphics::Texture *texture)
 
 void Shader::setTextureDescriptor(const UniformInfo *info, love::graphics::Texture *texture, int index)
 {
-	auto vkTexture = dynamic_cast<Texture*>(texture);
+	// The active graphics module creates both the shader and its textures.
+	auto vkTexture = static_cast<Texture *>(texture);
 
 	VkDescriptorImageInfo &imageInfo = descriptorImages[info->bindingStartIndex + index];
 
