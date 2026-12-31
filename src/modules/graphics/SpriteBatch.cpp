@@ -26,6 +26,7 @@
 #include "Quad.h"
 #include "Graphics.h"
 #include "Buffer.h"
+#include "data/ByteData.h"
 
 // C++
 #include <algorithm>
@@ -65,6 +66,7 @@ struct SpriteBatch::MultiTexture
 		int order;
 		int prior;
 		int slot;
+		uint32 frame;
 
 		bool operator < (const Key &other) const
 		{
@@ -78,7 +80,9 @@ struct SpriteBatch::MultiTexture
 		}
 	};
 
-	std::vector<SpriteState> states;
+	StrongRef<data::ByteData> shared;
+	std::vector<SpriteState> copy;
+	const SpriteState *states = nullptr;
 	std::vector<Key> sorted, scratch;
 	std::vector<int> ranks;
 	double lag = 0;
@@ -391,7 +395,9 @@ void SpriteBatch::clearFrames()
 			multi->owners[i].set(multi->textures[i]);
 	}
 	multi->frames.clear();
-	multi->states.clear();
+	multi->states = nullptr;
+	multi->shared.set(nullptr);
+	multi->copy.clear();
 	multi->sorted.clear();
 	multi->ranks.clear();
 }
@@ -477,7 +483,7 @@ void SpriteBatch::addBuffer(const void *data, int count)
 	next = end;
 }
 
-void SpriteBatch::prepareSprites(double lag, const void *data, int count)
+void SpriteBatch::prepareSprites(double lag, data::ByteData *buffer, int count, bool share)
 {
 	static_assert(sizeof(SpriteState) == 120, "Unexpected SpriteState layout.");
 	if (!multi)
@@ -490,38 +496,52 @@ void SpriteBatch::prepareSprites(double lag, const void *data, int count)
 	{
 		if ((size_t) count > INT_MAX / sizeof(SpriteState))
 			throw love::Exception("Too many sprite states.");
-		const auto *bytes = (const uint8 *) data;
+		auto input = (const SpriteState *) buffer->getData();
+
+		// Place surviving sprites at their previous ranks. New sprites start
+		// at the end. Only commit after every frame ID has been validated.
+		int previous = (int) m.ranks.size();
+		m.scratch.resize(previous + count);
+		for (int i = 0; i < previous; i++)
+			m.scratch[i].slot = -1;
+		int end = previous;
 		for (int i = 0; i < count; i++)
 		{
-			uint32 frame;
-			memcpy(&frame, bytes + i * sizeof(SpriteState) + offsetof(SpriteState, frame), sizeof(frame));
-			if (frame > m.frames.size())
+			const auto &s = input[i];
+			if (s.frame > m.frames.size())
 				throw love::Exception("Invalid SpriteBatch frame ID at state %d.", i + 1);
-		}
-
-		m.states.resize(count);
-		m.sorted.resize(count);
-		m.scratch.resize(count / 2);
-		if (count)
-			memcpy(m.states.data(), data, count * sizeof(SpriteState));
-
-		for (int i = 0; i < count; i++)
-		{
-			const auto &s = m.states[i];
 			int prior = s.previous && s.previous <= m.ranks.size() ? m.ranks[s.previous - 1] : INT_MAX;
-			m.sorted[i] = {s.z, 0, s.drawOrder, prior, i};
+			int dest = prior < previous && m.scratch[prior].slot < 0 ? prior : end++;
+			m.scratch[dest] = {s.z, (float) (s.sortY - s.sortDY * lag), s.drawOrder, prior, i, s.frame};
 		}
+
+		m.sorted.resize(count);
 		m.ranks.resize(count);
+		if (!share)
+		{
+			m.copy.resize(count);
+			if (count)
+				memcpy(m.copy.data(), input, count * sizeof(SpriteState));
+		}
+		m.shared.set(share && count ? buffer : nullptr);
+		m.states = share ? (count ? input : nullptr) : m.copy.data();
+		int out = 0;
+		for (int i = 0; i < end; i++)
+			if (m.scratch[i].slot >= 0)
+				m.sorted[out++] = m.scratch[i];
 	}
-	else if (lag == m.lag)
-		return;
+	else
+	{
+		if (lag == m.lag)
+			return;
+		for (auto &key : m.sorted)
+		{
+			const auto &s = m.states[key.slot];
+			key.y = (float) (s.sortY - s.sortDY * lag);
+		}
+	}
 
 	m.lag = lag;
-	for (auto &key : m.sorted)
-	{
-		const auto &s = m.states[key.slot];
-		key.y = (float) (s.sortY - s.sortDY * lag);
-	}
 	m.sort(0, (int) m.sorted.size());
 	for (int i = 0; i < (int) m.sorted.size(); i++)
 	{
@@ -532,7 +552,7 @@ void SpriteBatch::prepareSprites(double lag, const void *data, int count)
 
 void SpriteBatch::getSpritePosition(int index, double &x, double &y, int &rank) const
 {
-	if (!multi || index < 0 || (size_t) index >= multi->states.size())
+	if (!multi || index < 0 || (size_t) index >= multi->ranks.size())
 		throw love::Exception("Invalid SpriteBatch state index.");
 	const auto &s = multi->states[index];
 	x = s.x - s.dx * multi->lag;
@@ -547,7 +567,7 @@ int SpriteBatch::drawInterpolated(int start, int maxZ, const double *bounds, uin
 	const auto &m = *multi;
 	int n = (int) m.sorted.size();
 	int end = start;
-	while (end < n && m.sorted[end].z < maxZ && m.states[m.sorted[end].slot].frame)
+	while (end < n && m.sorted[end].z < maxZ && m.sorted[end].frame)
 		++end;
 
 	drawCommands(end - start, [&](int i, SpriteCommand &cmd)
@@ -558,7 +578,7 @@ int SpriteBatch::drawInterpolated(int start, int maxZ, const double *bounds, uin
 		if (bounds && (x + s.halfWidth < bounds[0] || x - s.halfWidth > bounds[1]
 			|| y + s.halfHeight < bounds[2] || y - s.halfHeight > bounds[3]))
 			return false;
-		cmd = {s.frame, (float) x, (float) y, s.angle, s.sx, s.sy, s.ox, s.oy, s.kx, s.ky, s.r, s.g, s.b, s.a};
+		cmd = {m.sorted[start + i].frame, (float) x, (float) y, s.angle, s.sx, s.sy, s.ox, s.oy, s.kx, s.ky, s.r, s.g, s.b, s.a};
 		return true;
 	});
 
@@ -568,7 +588,7 @@ int SpriteBatch::drawInterpolated(int start, int maxZ, const double *bounds, uin
 		int slot = m.sorted[end].slot;
 		external = m.states[slot].index ? m.states[slot].index : slot + 1;
 		++end;
-		adjacent = end < n && m.sorted[end].z < maxZ && !m.states[m.sorted[end].slot].frame;
+		adjacent = end < n && m.sorted[end].z < maxZ && !m.sorted[end].frame;
 	}
 	return end;
 }

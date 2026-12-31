@@ -162,9 +162,37 @@ local function checkInterpolated(textures)
 			assert(select(3, batch:getSpritePosition(slot)) == rank)
 		end
 	end
+	-- A shared submission can drop, add and reorder entries with equal keys.
+	for i = 1, n do
+		local s = states[i-1]
+		s.z, s.sort_y, s.sort_dy, s.draw_order = 0, 0, 0, n - i
+		s.frame = 1
+	end
+	batch:prepareSprites(0, data, n, true)
+	for i = 1, n do
+		assert(select(3, batch:getSpritePosition(i)) == n + 1 - i)
+	end
+	for i, previous in ipairs({0, 1, n, 0, 1, 3}) do
+		states[i-1].previous, states[i-1].draw_order = previous, 0
+	end
+	batch:prepareSprites(0, data, 6, true)
+	for slot, rank in ipairs({5, 3, 1, 6, 4, 2}) do
+		assert(select(3, batch:getSpritePosition(slot)) == rank)
+	end
+
+	-- ByteData stays alive even when Lua releases its last reference.
+	states, data = nil, nil
+	collectgarbage()
+	batch:prepareSprites(0.5)
+	local x, y = batch:getSpritePosition(1)
+	assert(x == 5 and y == 3)
+	local _, sharedCalls = render(function()
+		assert(batch:drawInterpolated(1, 1) == 6)
+	end)
+	assert(sharedCalls == 1)
 	batch:clearFrames()
 	assert(not pcall(batch.getSpritePosition, batch, 1))
-	batch:prepareSprites(0, data, 0)
+	batch:prepareSprites(0, love.data.newByteData(1), 0)
 	assert(batch:drawInterpolated() == 0)
 end
 

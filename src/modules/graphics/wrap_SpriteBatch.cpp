@@ -131,7 +131,8 @@ static int w_SpriteBatch_prepareSprites(lua_State *L)
 		|| (size_t) count > buffer->getSize() / sizeof(SpriteBatch::SpriteState))
 		return luaL_argerror(L, 4, "expected a whole number of sprite states within the ByteData");
 
-	return luax_catchexcept(L, [&]() { t->prepareSprites(lag, buffer->getData(), (int) count); });
+	bool share = luax_optboolean(L, 5, false);
+	return luax_catchexcept(L, [&]() { t->prepareSprites(lag, buffer, (int) count, share); });
 }
 
 static int w_SpriteBatch_getSpritePosition(lua_State *L)

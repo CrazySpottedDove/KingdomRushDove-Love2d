@@ -38,6 +38,7 @@
 
 namespace love
 {
+namespace data { class ByteData; }
 namespace graphics
 {
 
@@ -90,7 +91,8 @@ public:
 		float r, g, b, a;
 	};
 
-	void prepareSprites(double lag, const void *data, int count);
+	// Shared buffers must stay unchanged from submission through the last draw.
+	void prepareSprites(double lag, data::ByteData *buffer, int count, bool share = false);
 	void getSpritePosition(int index, double &x, double &y, int &rank) const;
 	int drawInterpolated(int start, int maxZ, const double *bounds, uint32 &external, bool &adjacent);
 
