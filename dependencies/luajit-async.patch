@@ -1,5 +1,5 @@
 diff --git a/src/lib_jit.c b/src/lib_jit.c
-index b38781a..48ada08 100644
+index 2daac48..b4b2b76 100644
 --- a/src/lib_jit.c
 +++ b/src/lib_jit.c
 @@ -127,6 +127,7 @@ LJLIB_CF(jit_attach)
@@ -10,7 +10,7 @@ index b38781a..48ada08 100644
    luaL_findtable(L, LUA_REGISTRYINDEX, LJ_VMEVENTS_REGKEY, LJ_VMEVENTS_HSIZE);
    if (s) {  /* Attach to given event. */
      const uint8_t *p = (const uint8_t *)strdata(s);
-@@ -193,6 +194,11 @@ LJLIB_CF(jit_dovegc)
+@@ -274,6 +275,11 @@ LJLIB_CF(jit_dovegc)
    return 11;
  }
  
@@ -185,7 +185,7 @@ index 7860831..a66e734 100644
    if ((g->hookmask & HOOK_GC))
 diff --git a/src/lj_dove_async.h b/src/lj_dove_async.h
 new file mode 100644
-index 0000000..d513562
+index 0000000..d497ee3
 --- /dev/null
 +++ b/src/lj_dove_async.h
 @@ -0,0 +1,237 @@
@@ -394,7 +394,7 @@ index 0000000..d513562
 +    a->installed++;
 +  }
 +  a->retired += lj_dove_ticks() - start;
-+  if (J2G(J)->dove.enabled) J2G(J)->dove.trace += lj_dove_ticks() - start;
++  if (J2GG(J)->dove.enabled) J2GG(J)->dove.trace += lj_dove_ticks() - start;
 +  return 0;
 +}
 +
@@ -427,19 +427,19 @@ index 0000000..d513562
 +  return 6;
 +}
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index a001bdd..d2c4c20 100644
+index c7d9ae7..9b61dfe 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
-@@ -704,6 +704,7 @@ static size_t gc_onestep(lua_State *L)
+@@ -1104,6 +1104,7 @@ static size_t gc_onestep(lua_State *L)
    case GCSatomic:
      if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
        return LJ_MAX_MEM;
 +    lj_dove_cancel(G2J(g));
-     if (g->dove.enabled) {
+     if (G2GG(g)->dove.enabled) {
        uint64_t start = lj_dove_ticks();
        atomic(g, L);
-@@ -843,6 +844,7 @@ void lj_gc_fullgc(lua_State *L)
-   uint64_t start = G(L)->dove.enabled ? lj_dove_ticks() : 0;
+@@ -1302,6 +1303,7 @@ void lj_gc_fullgc(lua_State *L)
+   uint64_t start = L2GG(L)->dove.enabled ? lj_dove_ticks() : 0;
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
 +  lj_dove_cancel(G2J(g));
@@ -480,7 +480,7 @@ index fb6d41a..fd1132c 100644
    lj_func_closeuv(L, tvref(L->stack));
    lj_gc_separateudata(g, 1);  /* Separate udata which have GC metamethods. */
 diff --git a/src/lj_trace.c b/src/lj_trace.c
-index fcde3b4..b8283a2 100644
+index d450ab0..e61fc28 100644
 --- a/src/lj_trace.c
 +++ b/src/lj_trace.c
 @@ -38,6 +38,7 @@
@@ -500,14 +500,14 @@ index fcde3b4..b8283a2 100644
    lj_err_throw(J->L, LUA_ERRRUN);
  }
 @@ -280,6 +282,7 @@ int lj_trace_flushall(lua_State *L)
-   uint64_t start = G(L)->dove.enabled ? lj_dove_ticks() : 0;
+   uint64_t start = L2GG(L)->dove.enabled ? lj_dove_ticks() : 0;
    if ((J2G(J)->hookmask & HOOK_GC))
      return 1;
 +  lj_dove_cancel(J);
-   if (G(L)->dove.enabled) G(L)->dove.flushed++;
+   if (L2GG(L)->dove.enabled) L2GG(L)->dove.flushed++;
    for (i = (ptrdiff_t)J->sizetrace-1; i > 0; i--) {
      GCtrace *T = traceref(J, i);
-@@ -583,6 +586,8 @@ static void trace_assemble(jit_State *J)
+@@ -590,6 +593,8 @@ static void trace_assemble(jit_State *J)
    if (start) p->publish += lj_dove_ticks() - start;
  }
  
@@ -516,7 +516,7 @@ index fcde3b4..b8283a2 100644
  /* Start a new root trace for down-recursion. */
  static int trace_downrec(jit_State *J)
  {
-@@ -760,7 +765,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
+@@ -768,7 +773,7 @@ static TValue *trace_state(lua_State *L, lua_CFunction dummy, void *ud)
  
      case LJ_TRACE_ASM:
        setvmstate(J2G(J), ASM);
@@ -525,7 +525,7 @@ index fcde3b4..b8283a2 100644
        setvmstate(J2G(J), INTERP);
        J->state = LJ_TRACE_IDLE;
        lj_dispatch_update(J2G(J));
-@@ -809,7 +814,7 @@ void LJ_FASTCALL lj_trace_hot(jit_State *J, const BCIns *pc)
+@@ -817,7 +822,7 @@ void LJ_FASTCALL lj_trace_hot(jit_State *J, const BCIns *pc)
    hotcount_set(J2GG(J), pc, J->param[JIT_P_hotloop]*HOTCOUNT_LOOP);
    /* Only start a new trace if not recording or inside __gc call or vmevent. */
    if (J->state == LJ_TRACE_IDLE &&
@@ -534,7 +534,7 @@ index fcde3b4..b8283a2 100644
      J->parent = 0;  /* Root trace. */
      J->exitno = 0;
      J->state = LJ_TRACE_START;
-@@ -826,6 +831,11 @@ static void trace_hotside(jit_State *J, const BCIns *pc)
+@@ -834,6 +839,11 @@ static void trace_hotside(jit_State *J, const BCIns *pc)
        isluafunc(curr_func(J->L)) &&
        snap->count != SNAPCOUNT_DONE &&
        ++snap->count >= J->param[JIT_P_hotexit]) {
@@ -546,7 +546,7 @@ index fcde3b4..b8283a2 100644
      lj_assertJ(J->state == LJ_TRACE_IDLE, "hot side exit while recording");
      /* J->parent is non-zero for a side trace. */
      J->state = LJ_TRACE_START;
-@@ -838,7 +848,7 @@ void LJ_FASTCALL lj_trace_stitch(jit_State *J, const BCIns *pc)
+@@ -846,7 +856,7 @@ void LJ_FASTCALL lj_trace_stitch(jit_State *J, const BCIns *pc)
  {
    /* Only start a new trace if not recording or inside __gc call or vmevent. */
    if (J->state == LJ_TRACE_IDLE &&

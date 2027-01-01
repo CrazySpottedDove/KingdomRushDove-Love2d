@@ -170,7 +170,9 @@ local function checkVM()
 	local objects = {}
 	for i = 1, 1024 do objects[i] = { i } end
 	collectgarbage("collect")
-	local g, a, _, b, _, c, _, _, _, f, frequency = stats(false)
+	-- Coroutines must read and disable the same counters as the main thread.
+	local stopStats = coroutine.wrap(function() return stats(false) end)
+	local g, a, _, b, _, c, _, _, _, f, frequency = stopStats()
 	assert(g > gc and a >= atomic and g - gc >= a - atomic)
 	assert(b > bytes and c > cycles and f > full and frequency > 0)
 	collectgarbage("collect")
