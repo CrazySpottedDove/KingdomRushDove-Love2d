@@ -287,6 +287,18 @@ public:
 	VkDevice getDevice() const;
 	VmaAllocator getVmaAllocator() const;
 	VkCommandBuffer getCommandBufferForDataTransfer();
+	struct TextureUpload
+	{
+		VkBuffer buffer = VK_NULL_HANDLE;
+		VmaAllocation allocation = VK_NULL_HANDLE;
+		void *mapped = nullptr;
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		VkFence fence = VK_NULL_HANDLE;
+		uint64 frame = 0;
+	};
+	TextureUpload beginTextureUpload(const void *pixels, size_t size, bool initial);
+	void submitTextureUpload(const TextureUpload &upload);
+
 	void queueCleanUp(std::function<void()> cleanUp);
 	void addReadbackCallback(std::function<void()> callback);
 	StrongRef<image::ImageData> submitGpuCommands(SubmitMode);
@@ -436,6 +448,11 @@ private:
 	VkBuffer boundVertexBuffer = VK_NULL_HANDLE;
 	VkDeviceSize boundVertexOffset = 0;
 	CullMode boundCullMode = CULL_MAX_ENUM;
+	TextureUpload textureUploads[3];
+	size_t textureUploadBytes = 0;
+	TextureUpload *acquireTextureUpload(size_t size);
+	void freeTextureUpload(TextureUpload &upload);
+
 	VkCommandPool commandPool = VK_NULL_HANDLE;
 	std::vector<VkCommandBuffer> commandBuffers;
 	std::vector<VkSemaphore> imageAvailableSemaphores;

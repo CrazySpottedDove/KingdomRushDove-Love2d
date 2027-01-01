@@ -89,6 +89,7 @@ private:
 		std::vector<VulkanRenderTargetImageView> renderTargetImageViews;
 	};
 
+	void upload(const void *data, size_t size, int level, int slice, const Rect &r, VkImageLayout oldLayout);
 	void createTextureImageView();
 	void createRenderTargetImageViews(VulkanImageData &data);
 	void clear(const VulkanImageData &data);

@@ -1598,6 +1598,14 @@ void Graphics::beginFrame()
 	}
 #endif
 
+	textureUploadBytes = 0;
+	for (auto &upload : textureUploads)
+	{
+		if (upload.buffer && realFrameIndex - upload.frame >= MAX_FRAMES_IN_FLIGHT
+			&& vkGetFenceStatus(device, upload.fence) == VK_SUCCESS)
+			freeTextureUpload(upload);
+	}
+
 	// Recycle a slice only after all draws referencing it have finished.
 	if (spriteStream)
 		spriteStream->nextFrame();
@@ -1684,6 +1692,155 @@ VkCommandBuffer Graphics::getCommandBufferForDataTransfer()
 		endRenderPass();
 
 	return commandBuffers.at(currentFrame);
+}
+
+static VkResult allocateStagingBuffer(VmaAllocator allocator, VkDeviceSize size, Graphics::TextureUpload &upload)
+{
+	VkBufferCreateInfo info{};
+	info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	info.size = size;
+	info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+
+	VmaAllocationCreateInfo alloc{};
+	alloc.usage = VMA_MEMORY_USAGE_AUTO;
+	alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+	VkBuffer buffer;
+	VmaAllocation allocation;
+	VmaAllocationInfo memory;
+	VkResult result = vmaCreateBuffer(allocator, &info, &alloc, &buffer, &allocation, &memory);
+	if (result == VK_SUCCESS)
+	{
+		upload.buffer = buffer;
+		upload.allocation = allocation;
+		upload.mapped = memory.pMappedData;
+	}
+	return result;
+}
+
+// A new texture has no prior users. Put large initial copies on the same
+// graphics queue before the frame that consumes them. A signaled fence
+// lets the next upload reuse its staging memory even within a single frame.
+Graphics::TextureUpload *Graphics::acquireTextureUpload(size_t size)
+{
+	constexpr size_t capacity = 32 * 1024 * 1024;
+	if (deviceProperties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+		|| size < 1024 * 1024 || size > capacity)
+		return nullptr;
+
+	// Don't reserve a pool for an isolated texture.
+	textureUploadBytes += size;
+	if (textureUploadBytes <= capacity)
+		return nullptr;
+
+	for (auto &upload : textureUploads)
+	{
+		if (upload.buffer == VK_NULL_HANDLE)
+		{
+			if (allocateStagingBuffer(vmaAllocator, capacity, upload) != VK_SUCCESS)
+				return nullptr;
+
+			VkCommandBufferAllocateInfo commands{};
+			commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+			commands.commandPool = commandPool;
+			commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+			commands.commandBufferCount = 1;
+			VkFenceCreateInfo fence{};
+			fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+			VkCommandBuffer cmd;
+			VkFence done;
+			if (vkAllocateCommandBuffers(device, &commands, &cmd) != VK_SUCCESS)
+			{
+				freeTextureUpload(upload);
+				return nullptr;
+			}
+			upload.commands = cmd;
+			if (vkCreateFence(device, &fence, nullptr, &done) != VK_SUCCESS)
+			{
+				freeTextureUpload(upload);
+				return nullptr;
+			}
+			upload.fence = done;
+		}
+		else if (vkGetFenceStatus(device, upload.fence) != VK_SUCCESS)
+			continue;
+
+		VkCommandBufferBeginInfo begin{};
+		begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+		if (vkBeginCommandBuffer(upload.commands, &begin) != VK_SUCCESS)
+		{
+			freeTextureUpload(upload);
+			return nullptr;
+		}
+
+		upload.frame = realFrameIndex;
+		return &upload;
+	}
+
+	// Never stall the loading thread to wait for a busy slot.
+	return nullptr;
+}
+
+Graphics::TextureUpload Graphics::beginTextureUpload(const void *pixels, size_t size, bool initial)
+{
+	TextureUpload temporary;
+	auto *upload = initial ? acquireTextureUpload(size) : nullptr;
+	if (!upload)
+	{
+		VkResult result = allocateStagingBuffer(vmaAllocator, size, temporary);
+		if (result != VK_SUCCESS)
+			throw love::Exception("Failed to create Vulkan staging buffer for texture data upload: %s", Vulkan::getErrorString(result));
+		upload = &temporary;
+	}
+
+	memcpy(upload->mapped, pixels, size);
+	VkResult result = vmaFlushAllocation(vmaAllocator, upload->allocation, 0, size);
+	if (result != VK_SUCCESS)
+	{
+		freeTextureUpload(*upload);
+		throw love::Exception("Failed to flush Vulkan staging buffer: %s", Vulkan::getErrorString(result));
+	}
+
+	if (!upload->commands)
+		upload->commands = getCommandBufferForDataTransfer();
+
+	return *upload;
+}
+
+void Graphics::submitTextureUpload(const TextureUpload &upload)
+{
+	if (!upload.fence)
+	{
+		queueCleanUp([allocator = vmaAllocator, buffer = upload.buffer, allocation = upload.allocation]() {
+			vmaDestroyBuffer(allocator, buffer, allocation);
+		});
+		return;
+	}
+
+	VkSubmitInfo info{};
+	info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	info.commandBufferCount = 1;
+	info.pCommandBuffers = &upload.commands;
+
+	VkResult result = vkEndCommandBuffer(upload.commands);
+	if (result == VK_SUCCESS)
+		result = vkResetFences(device, 1, &upload.fence);
+	if (result == VK_SUCCESS)
+		result = vkQueueSubmit(graphicsQueue, 1, &info, upload.fence);
+	if (result != VK_SUCCESS)
+		throw love::Exception("Failed to submit Vulkan texture upload: %s", Vulkan::getErrorString(result));
+}
+
+void Graphics::freeTextureUpload(TextureUpload &upload)
+{
+	if (upload.fence)
+		vkDestroyFence(device, upload.fence, nullptr);
+	if (upload.commands)
+		vkFreeCommandBuffers(device, commandPool, 1, &upload.commands);
+	if (upload.buffer)
+		vmaDestroyBuffer(vmaAllocator, upload.buffer, upload.allocation);
+	upload = {};
 }
 
 void Graphics::queueCleanUp(std::function<void()> cleanUp)
@@ -3722,6 +3879,9 @@ void Graphics::cleanup()
 {
 	if (device != VK_NULL_HANDLE)
 		vkDeviceWaitIdle(device);
+
+	for (auto &upload : textureUploads)
+		freeTextureUpload(upload);
 
 	for (auto &cleanUpFns : cleanUpFunctions)
 		for (auto &cleanUpFn : cleanUpFns)

@@ -172,8 +172,6 @@ bool Texture::loadVolatile()
 				throw love::Exception("Failed to create Vulkan MSAA image: %s", Vulkan::getErrorString(result));
 		}
 
-		auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
-
 		if (computeWrite)
 			imageData.layout = VK_IMAGE_LAYOUT_GENERAL;
 		else if (readable)
@@ -185,8 +183,17 @@ bool Texture::loadVolatile()
 		else // TODO: is there a better layout for this situation?
 			imageData.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
-		if (imageData.image != VK_NULL_HANDLE)
+		auto *first = slices.get(0, 0);
+		const bool singleImage = first && texType == TEXTURE_2D && getMipmapCount() == 1
+			&& readable && !renderTarget && !computeWrite && msaaImageData.image == VK_NULL_HANDLE;
+		if (singleImage)
 		{
+			Rect rect = {0, 0, first->getWidth(), first->getHeight()};
+			upload(first->getData(), first->getSize(), 0, 0, rect, VK_IMAGE_LAYOUT_UNDEFINED);
+		}
+		else if (imageData.image != VK_NULL_HANDLE)
+		{
+			auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
 			Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget,
 				VK_IMAGE_LAYOUT_UNDEFINED, imageData.layout,
 				0, VK_REMAINING_MIP_LEVELS,
@@ -202,15 +209,14 @@ bool Texture::loadVolatile()
 			else // TODO: is there a better layout for this situation?
 				msaaImageData.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
+			auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
 			Vulkan::cmdTransitionImageLayout(commandBuffer, msaaImageData.image, format, renderTarget,
 				VK_IMAGE_LAYOUT_UNDEFINED, msaaImageData.layout,
 				0, VK_REMAINING_MIP_LEVELS,
 				0, VK_REMAINING_ARRAY_LAYERS);
 		}
 
-		bool hasdata = slices.get(0, 0) != nullptr;
-
-		if (hasdata)
+		if (first && !singleImage)
 		{
 			for (int mip = 0; mip < getMipmapCount(); mip++)
 			{
@@ -228,7 +234,7 @@ bool Texture::loadVolatile()
 				}
 			}
 		}
-		else
+		else if (!first)
 		{
 			if (imageData.image != VK_NULL_HANDLE)
 				clear(imageData);
@@ -663,25 +669,12 @@ void Texture::generateMipmapsInternal()
 
 void Texture::uploadByteData(const void *data, size_t size, int level, int slice, const Rect &r)
 {
-	VkBuffer stagingBuffer;
-	VmaAllocation vmaAllocation;
+	upload(data, size, level, slice, r, imageData.layout);
+}
 
-	VkBufferCreateInfo bufferCreateInfo{};
-	bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	bufferCreateInfo.size = size;
-	bufferCreateInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-
-	VmaAllocationCreateInfo allocCreateInfo = {};
-	allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
-	allocCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-	VmaAllocationInfo allocInfo;
-	VkResult result = vmaCreateBuffer(allocator, &bufferCreateInfo, &allocCreateInfo, &stagingBuffer, &vmaAllocation, &allocInfo);
-	if (result != VK_SUCCESS)
-		throw love::Exception("Failed to create Vulkan staging buffer for texture data upload: %s", Vulkan::getErrorString(result));
-
-	memcpy(allocInfo.pMappedData, data, size);
-
+void Texture::upload(const void *data, size_t size, int level, int slice, const Rect &r, VkImageLayout oldLayout)
+{
+	auto staging = vgfx->beginTextureUpload(data, size, oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
 	VkBufferImageCopy region{};
 	region.bufferOffset = 0;
 	region.bufferRowLength = 0;
@@ -707,17 +700,17 @@ void Texture::uploadByteData(const void *data, size_t size, int level, int slice
 	if (getTextureType() == TEXTURE_VOLUME)
 		region.imageOffset.z = slice;
 
-	auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
+	auto commandBuffer = staging.commands;
 
 	VkImageLayout copyDstLayout = imageData.layout == VK_IMAGE_LAYOUT_GENERAL ? imageData.layout : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
 	Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget,
-		imageData.layout, copyDstLayout,
+		oldLayout, copyDstLayout,
 		level, 1, baseLayer, 1);
 
 	vkCmdCopyBufferToImage(
 		commandBuffer,
-		stagingBuffer,
+		staging.buffer,
 		imageData.image,
 		copyDstLayout,
 		1,
@@ -728,9 +721,7 @@ void Texture::uploadByteData(const void *data, size_t size, int level, int slice
 		copyDstLayout, imageData.layout,
 		level, 1, baseLayer, 1);
 
-	vgfx->queueCleanUp([allocator = allocator, stagingBuffer, vmaAllocation]() {
-		vmaDestroyBuffer(allocator, stagingBuffer, vmaAllocation);
-	});
+	vgfx->submitTextureUpload(staging);
 }
 
 void Texture::copyFromBuffer(graphics::Buffer *source, size_t sourceoffset, int sourcewidth, size_t size, int slice, int mipmap, const Rect &rect)
