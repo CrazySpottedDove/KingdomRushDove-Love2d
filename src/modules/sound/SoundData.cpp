@@ -25,9 +25,9 @@
 #include <cstring>
 
 // C++
+#include <algorithm>
 #include <limits>
-#include <iostream>
-#include <vector>
+#include <memory>
 
 namespace love
 {
@@ -46,42 +46,48 @@ SoundData::SoundData(Decoder *decoder)
 	if (decoder->getBitDepth() != 8 && decoder->getBitDepth() != 16)
 		throw love::Exception("Invalid bit depth: %d", decoder->getBitDepth());
 
-	size_t bufferSize = 524288; // 0x80000
-	int decoded = decoder->decode();
+	// Duration is a hint. Bound speculative allocations from file metadata
+	// and handle streams with unknown length or a non-zero starting offset.
+	const double expected = decoder->getDuration() * decoder->getSampleRate()
+		* decoder->getChannelCount() * (decoder->getBitDepth() / 8);
+	size_t capacity = expected >= 1 && expected <= 8 * 1024 * 1024 ? (size_t) (expected + 0.5) : 65536;
+	std::unique_ptr<uint8, decltype(&free)> storage(nullptr, &free);
 
-	while (decoded > 0)
+	for (int decoded = decoder->decode(); decoded > 0; decoded = decoder->decode())
 	{
-		// Expand or allocate buffer. Note that realloc may move
-		// memory to other locations.
-		if (!data || bufferSize < size + decoded)
-		{
-			while (bufferSize < size + decoded)
-				bufferSize <<= 1;
-			data = (uint8 *) realloc(data, bufferSize);
-		}
-
-		if (!data)
+		const size_t maxSize = std::numeric_limits<size_t>::max();
+		if (size > maxSize - decoded)
 			throw love::Exception("Not enough memory.");
 
-		// Copy memory into new part of memory.
-		memcpy(data + size, decoder->getBuffer(), decoded);
-
-		// Overflow check.
-		if (size > std::numeric_limits<size_t>::max() - decoded)
+		const size_t needed = size + decoded;
+		if (!storage || needed > capacity)
 		{
-			free(data);
-			throw love::Exception("Not enough memory.");
+			if (storage && capacity <= maxSize / 2)
+				capacity *= 2;
+			capacity = std::max(capacity, needed);
+			auto *buffer = (uint8 *) realloc(storage.get(), capacity);
+			if (!buffer && capacity > needed)
+			{
+				capacity = needed;
+				buffer = (uint8 *) realloc(storage.get(), capacity);
+			}
+			if (!buffer)
+				throw love::Exception("Not enough memory.");
+
+			storage.release();
+			storage.reset(buffer);
 		}
 
-		// Keep this up to date.
-		size += decoded;
-
-		decoded = decoder->decode();
+		memcpy(storage.get() + size, decoder->getBuffer(), decoded);
+		size = needed;
 	}
 
-	// Shrink buffer if necessary.
-	if (data && bufferSize > size)
-		data = (uint8 *) realloc(data, size);
+	data = storage.release();
+	if (data && capacity > size)
+	{
+		if (auto *smaller = (uint8 *) realloc(data, size))
+			data = smaller;
+	}
 
 	channels = decoder->getChannelCount();
 	bitDepth = decoder->getBitDepth();

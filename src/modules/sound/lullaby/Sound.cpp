@@ -20,7 +20,9 @@
 
 #include "common/config.h"
 
-#include <algorithm>
+#include "data/DataStream.h"
+
+#include <cstring>
 #include <sstream>
 
 #include "Sound.h"
@@ -69,7 +71,29 @@ Sound::~Sound()
 
 sound::Decoder *Sound::newDecoder(Stream *stream, int bufferSize)
 {
-	std::vector<DecoderImpl> possibleDecoders = {
+	// Ogg can contain other codecs. Only prefer Vorbis for a complete
+	// identification packet in the first page of an in-memory stream.
+	if (dynamic_cast<data::DataStream *>(stream))
+	{
+		unsigned char header[35];
+		stream->seek(0);
+		if (stream->read(header, sizeof(header)) == sizeof(header)
+			&& memcmp(header, "OggS\0", 5) == 0 && header[26] == 1 && header[27] == 30
+			&& memcmp(header + 28, "\x01vorbis", 7) == 0)
+		{
+			stream->seek(0);
+			try
+			{
+				return new VorbisDecoder(stream, bufferSize);
+			}
+			catch (love::Exception &)
+			{
+				// Retry the usual probes for damaged or misidentified streams.
+			}
+		}
+	}
+
+	static const DecoderImpl possibleDecoders[] = {
 		DecoderImplFor<WaveDecoder>(),
 		DecoderImplFor<FLACDecoder>(),
 		DecoderImplFor<VorbisDecoder>(),
@@ -84,7 +108,7 @@ sound::Decoder *Sound::newDecoder(Stream *stream, int bufferSize)
 
 	std::stringstream decodingErrors;
 	decodingErrors << "Failed to determine file type:\n";
-	for (DecoderImpl &possibleDecoder : possibleDecoders)
+	for (const DecoderImpl &possibleDecoder : possibleDecoders)
 	{
 		try
 		{

@@ -22,6 +22,7 @@
 #include "wrap_Audio.h"
 #include "modules/love/love.h"
 #include "filesystem/wrap_Filesystem.h"
+#include "sound/wrap_Sound.h"
 
 #include "openal/Audio.h"
 #include "null/Audio.h"
@@ -63,6 +64,22 @@ int w_newSource(lua_State *L)
 
 		if (love::filesystem::luax_cangetdata(L, 1))
 		{
+			if (stype == Source::TYPE_STATIC)
+			{
+				auto *pcm = sound::luax_decodestatic(L, 1);
+				if (pcm)
+				{
+					Source *source = nullptr;
+					luax_catchexcept(L,
+						[&]() { source = instance()->newSource(pcm); },
+						[&](bool) { pcm->release(); }
+					);
+					luax_pushtype(L, source);
+					source->release();
+					return 1;
+				}
+			}
+
 			// stream type
 			if (stype == Source::TYPE_STATIC)
 				lua_pushstring(L, "memory");

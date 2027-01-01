@@ -115,6 +115,35 @@ int w_newSoundData(lua_State *L)
 	return 1;
 }
 
+SoundData *luax_decodestatic(lua_State *L, int idx)
+{
+	// Preserve hooks installed by scripts. Only bypass the two conversions
+	// when they would call the stock functions in this Lua state.
+	luax_getfunction(L, "sound", "newDecoder");
+	bool standard = lua_tocfunction(L, -1) == w_newDecoder;
+	lua_pop(L, 1);
+	if (!standard)
+		return nullptr;
+
+	luax_getfunction(L, "sound", "newSoundData");
+	standard = lua_tocfunction(L, -1) == w_newSoundData;
+	lua_pop(L, 1);
+	if (!standard)
+		return nullptr;
+
+	// The stream and decoder die here instead of waiting for the worker's
+	// Lua GC. The caller releases the PCM after creating the static source.
+	Data *bytes = filesystem::luax_getdata(L, idx);
+	SoundData *pcm = nullptr;
+	luax_catchexcept(L, [&]() {
+		StrongRef<Data> input(bytes, Acquire::NORETAIN);
+		StrongRef<Stream> stream(new data::DataStream(input), Acquire::NORETAIN);
+		StrongRef<Decoder> decoder(instance()->newDecoder(stream, Decoder::DEFAULT_BUFFER_SIZE), Acquire::NORETAIN);
+		pcm = instance()->newSoundData(decoder);
+	});
+	return pcm;
+}
+
 // List of functions to wrap.
 static const luaL_Reg functions[] =
 {

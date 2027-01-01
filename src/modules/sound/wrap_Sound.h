@@ -32,6 +32,9 @@ namespace love
 namespace sound
 {
 
+// Returns null if Lua has replaced either conversion function.
+SoundData *luax_decodestatic(lua_State *L, int idx);
+
 extern "C" LOVE_EXPORT int luaopen_love_sound(lua_State *L);
 
 } // sound
