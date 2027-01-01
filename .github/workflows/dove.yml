@@ -90,6 +90,7 @@ jobs:
           fi
           if readelf -d "$runtime/bin/love" "$runtime"/lib/liblove-*.so | grep -Ei 'NEEDED.*(lua|https)'; then exit 1; fi
           python testing/dove/https/run.py "$runtime/bin/love"
+          python testing/dove/profile/check-assets.py "$runtime/bin/love"
           timeout 30 "$runtime/bin/love" testing/dove --renderers opengl
           timeout 30 "$runtime/bin/love" testing/dove/multisprite --renderers opengl
       - if: matrix.target == 'windows'
@@ -110,3 +111,5 @@ jobs:
             if (Test-Path "$runtime/$file") { throw "Unexpected $file" }
           }
           python testing/dove/https/run.py "$runtime/love.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python testing/dove/profile/check-assets.py "$runtime/love.exe"

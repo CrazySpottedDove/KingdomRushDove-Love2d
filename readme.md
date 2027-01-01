@@ -62,6 +62,50 @@ Windows x64、Linux x64 和 Android ARM64 使用 [LuaJIT 内置实现](dependenc
 
 中间和末尾的 `nil` 都会保留。首参类型错误会抛出参数错误。插件可以继续使用标准的 `coroutine.resume` 和 `coroutine.status`。如需交替使用两种恢复接口，每次按所调用接口的约定处理结果。
 
+## 异步资源加载
+
+`love.loader` 在启用图像模块的构建中默认加载，可用 `t.modules.loader = false` 禁用。引擎为所有批次共用一组工作线程。Lua 选择资源、管理引用并在主线程决定何时注册结果。工作线程不访问游戏的 Lua 状态。纹理上传留在图形线程。
+
+```lua
+local batch = love.loader.newBatch()
+batch:addImage("sheet", "images/sheet.dds")
+batch:addAudio("hit", "sounds/hit.ogg")
+batch:start()
+
+local assets = {}
+local function receive(key, value, err)
+    if err then error(err) end
+    if key == "sheet" then
+        assets.sheet = love.graphics.newImage(value)
+        value:release()
+    else
+        assets[key] = value
+    end
+end
+
+local function updateLoading()
+    local done, progress = batch:poll(receive)
+    return done, progress
+end
+```
+
+| 操作 | 回调结果或行为 |
+| --- | --- |
+| `addFile(key, path)` | 二进制 Lua 字符串。 |
+| `addImage(key, path)` | `ImageData` 或 `CompressedImageData`。 |
+| `addAudio(key, path [, mode])` | `Source`。默认 `"static"`，可用 `"stream"`。需要音频和声音模块。 |
+| `addEXO(key, path)` | EXO3 v1 解析结果，`key` 为骨骼名称。帧共享同一份记录，`floats` 为可选的 `DataView`，帧偏移以 float 为单位。 |
+| `start()` | 仅提交新增任务。可以继续添加再提交。 |
+| `poll(receive [, wait [, limit]])` | 在调用线程按完成顺序调用 `receive(key, value, err)`。失败时 `value` 为空。默认不等待，传 `true` 会等到有结果或批次结束。正整数 `limit` 限制本次回调数量。 |
+| `isComplete()` | 批次已取完、为空或被取消时返回真。 |
+| `cancel()` | 丢弃未取结果，撤销排队任务。运行中的任务结束后释放结果。取消后不能重用该批次。 |
+
+每次添加后先提交再轮询。回调的键为字符串，调用方负责区分同名资源。进度按已取出任务数计算，含失败任务。回调抛错会取消余下任务并向调用者传递错误。主线程等待前要保持资源路径和挂载点有效。
+
+[调度器](src/modules/loader/Loader.cpp)按需启动工作线程，最多使用逻辑核数减一，最少一条，桌面封顶 16 条，Android 封顶 4 条。每批等待取出的图像数据达到 128 MiB（Android 为 48 MiB）后暂停领取该类任务。EXO 和普通文件的对应阈值分别为 32 MiB（Android 为 12 MiB）和 8 MiB。阈值不含正在解码、已交给调用方的资源或音频对象。未消费的批次不会阻塞其他批次。EXO3 单文件解压后最多 128 MiB、最多 1,048,576 个唯一帧。
+
+[进关测试](testing/dove/profile/loading.md)记录了 Windows Vulkan 的测试方法和结果。
+
 ## 多纹理 SpriteBatch
 
 本分支新增 `love.graphics.newMultiSpriteBatch([size], [usage])`，返回普通的 `SpriteBatch` 对象。默认初始容量为 1000 个精灵，默认用法为 `"dynamic"`。容量不足时自动扩容。原有 `newSpriteBatch(texture, ...)` 和数组纹理接口保持原样。

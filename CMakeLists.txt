@@ -1931,6 +1931,11 @@ if(MINGW)
 endif()
 
 add_library(liblove SHARED
+	src/modules/loader/Loader.cpp
+	src/modules/loader/Loader.h
+	src/modules/loader/PackedEXO.cpp
+	src/modules/loader/PackedEXO.h
+	src/modules/loader/wrap_Loader.cpp
 	src/modules/love/love.cpp
 	src/modules/love/love.h
 	# These are here so they show up in Visual Studio:

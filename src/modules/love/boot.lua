@@ -219,6 +219,7 @@ function love.init()
 			system = true,
 			font = true,
 			thread = true,
+			loader = package.preload["love.loader"] ~= nil,
 			window = true,
 			video = package.preload["love.video"] ~= nil,
 		},
@@ -371,6 +372,7 @@ function love.init()
 		"math",
 		"physics",
 		"audio",
+		"loader",
 	} do
 		if c.modules[v] then
 			require("love." .. v)

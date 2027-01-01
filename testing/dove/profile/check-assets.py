@@ -8,11 +8,13 @@ import subprocess
 import tempfile
 import wave
 import zipfile
+import zlib
 
 CONF = """
 function love.conf(t)
 	for k in pairs(t.modules) do t.modules[k] = false end
 	t.modules.data, t.modules.timer, t.modules.thread = true, true, true
+	t.modules.loader = true
 	t.modules.audio, t.modules.sound, t.modules.image = true, true, true
 	t.window = false
 end
@@ -144,7 +146,131 @@ local function checkReaders()
 	assert(fs.read("marker") == "a")
 end
 
+local function checkLoader()
+	local loader = love.loader
+	local empty = loader.newBatch()
+	assert(empty:isComplete())
+	empty:start()
+	assert(empty:poll(error, true))
+	assert(not pcall(empty.addAudio, empty, "bad", "click.ogg", "invalid"))
+	assert(not pcall(empty.addImage, empty, "bad", "a\0b"))
+	assert(not pcall(empty.addImage, empty, "bad\0key", "pixel.png"))
+	assert(not pcall(empty.poll, empty, error, true, 0))
+
+	local batch = loader.newBatch()
+	batch:addAudio("static", "click.ogg")
+	batch:addAudio("stream", "clickmono.ogg", "stream")
+	batch:addImage("dds", "levels.dds")
+	batch:addImage("png", "pixel.png")
+	batch:addFile("raw", "floats")
+	batch:addImage("astc", "block.astc")
+	assert(not batch:isComplete())
+	assert(not pcall(batch.poll, batch, error, true))
+	batch:start()
+	batch:addEXO("plain", "plain.exo3")
+	batch:addEXO("packed", "packed.exo3")
+	batch:addImage("missing", "missing.png")
+	batch:addAudio("badAudio", "bad.ogg")
+	for _, key in ipairs({"short", "invalid", "count", "ref", "size"}) do
+		batch:addEXO(key, key .. ".exo3")
+	end
+	batch:start()
+
+	local received, count = {}, 0
+	local function accept(key, value, err)
+		assert(not received[key], key)
+		assert((value and err == nil) or (not value and type(err) == "string"), key)
+		received[key] = value or err
+		count = count + 1
+	end
+	repeat
+		local before = count
+		local done, progress = batch:poll(accept, true, 2)
+		assert(count > before and count <= before + 2)
+		assert(done == batch:isComplete() and progress == count / 15)
+	until done
+	collectgarbage()
+	assert(count == 15 and received.raw == fs.read("floats"))
+	for _, key in ipairs({"missing", "badAudio", "short", "invalid", "count", "ref", "size"}) do
+		assert(type(received[key]) == "string", key)
+	end
+	local pcm = sound.newSoundData("click.ogg")
+	assert(received.static:getType() == "static")
+	assert(received.static:getDuration("samples") == pcm:getSampleCount())
+	assert(received.static:getChannelCount() == pcm:getChannelCount())
+	assert(received.stream:getType() == "stream" and received.stream:clone():getType() == "stream")
+	assert(received.dds:getString() == image.newCompressedData("levels.dds"):getString())
+	assert(received.astc:getString() == image.newCompressedData("block.astc"):getString())
+	assert(received.png:getString() == image.newImageData("pixel.png"):getString())
+	for _, key in ipairs({"packed", "plain"}) do
+		local e = received[key]
+		assert(e.name == key and e.parts[1] == e.parts.part)
+		assert(e.parts[1][2] == -1 and e.parts[1][3] == 2.25)
+		assert(e.attach_points[1] == e.attach_points.hand and e.attach_idx.hand == 1)
+		assert(e.animations[1].name == "idle")
+		local f = e.animations[1].frames
+		assert(f[1] == f[3] and f[1] ~= f[2] and f[1].exo_name == key)
+		assert(f[1].count == 1 and f[1].base == 0 and f[2].base == 10 and f[2].count == 0)
+		assert(e.floats:getString() == fs.read("floats"))
+	end
+
+	-- A full staging queue cannot occupy the workers waiting for a consumer.
+	local pending = loader.newBatch()
+	for i = 1, 32 do pending:addEXO(tostring(i), "large.exo3") end
+	pending:start()
+	local other = loader.newBatch()
+	other:addAudio("short", "samples.wav")
+	other:start()
+	assert(other:poll(function(key, source)
+		assert(key == "short" and source:getType() == "static")
+	end, true))
+	pending:cancel()
+	assert(pending:isComplete() and pending:poll(error, true))
+
+	local more = loader.newBatch()
+	more:addImage("first", "pixel.png")
+	more:start()
+	local complete, fraction = more:poll(function(key)
+		assert(key == "first")
+		more:addImage("next", "pixel.png")
+		more:start()
+	end, true)
+	assert(not complete and fraction == 0.5)
+	assert(more:poll(function(key) assert(key == "next") end, true))
+	more:cancel()
+	assert(not pcall(more.addImage, more, "late", "pixel.png"))
+
+	local interrupted, seen = loader.newBatch(), 0
+	for i = 1, 32 do interrupted:addImage("interrupt", "pixel.png") end
+	interrupted:start()
+	assert(interrupted:poll(function()
+		seen = seen + 1
+		interrupted:cancel()
+		interrupted:release()
+	end, true))
+	assert(seen == 1)
+
+	for i = 1, 12 do
+		local abandoned = loader.newBatch()
+		for j = 1, 40 do abandoned:addImage("drop", "levels.dds") end
+		if i % 2 == 1 then abandoned:start() end
+		if i % 3 == 0 then
+			abandoned:cancel()
+			abandoned:cancel()
+			assert(abandoned:isComplete() and abandoned:poll(error, true))
+			assert(not pcall(abandoned.addImage, abandoned, "drop", "levels.dds"))
+		end
+	end
+	collectgarbage()
+	batch:addImage("entry", "levels.dds")
+	batch:start()
+	local ok, err = pcall(batch.poll, batch, function() error("consumer exception") end, true)
+	assert(not ok and tostring(err):find("consumer exception"))
+	assert(batch:isComplete() and not pcall(batch.addImage, batch, "later", "pixel.png"))
+end
+
 function love.run()
+	checkLoader()
 	checkImage("levels.dds", 128, 2744, 64, 7)
 	checkImage("tail.dds", 128, 2744, 64, 7)
 	checkImage("block.astc", 16, 16, 4, 1)
@@ -186,6 +312,31 @@ def fixtures(root):
     (root / "block.pkm").write_bytes(b"PKM 20" + struct.pack(">5H", 1, 4, 4, 4, 4) + bytes(range(8)))
     (root / "block.pvr").write_bytes(pvr)
     (root / "short.pvr").write_bytes(pvr[:-1])
+    def chunk(typ, data):
+        return struct.pack(">I", len(data)) + typ + data + struct.pack(">I", zlib.crc32(typ + data))
+
+    (root / "pixel.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 1, 1, 8, 6, 0, 0, 0))
+                                     + chunk(b"IDAT", zlib.compress(b"\0\x01\x02\x03\xff")) + chunk(b"IEND", b""))
+
+    def exo(payload, compressed=True):
+        return (struct.pack("<4sHHI", b"EXO3", 1, compressed, len(payload))
+                + (zlib.compress(payload) if compressed else payload))
+
+    floats = struct.pack("<10f", *range(10))
+    header = struct.pack("<HHHII", 1, 1, 1, 2, 1)
+    names = b"\4\0part" + struct.pack("<ff", -1, 2.25) + b"\4\0hand\4\0idle"
+    frames = struct.pack("<4I2H", 3, 1, 2, 1, 1, 0)
+    payload = header + names + frames + floats
+    (root / "floats").write_bytes(floats)
+    (root / "plain.exo3").write_bytes(exo(payload, False))
+    (root / "packed.exo3").write_bytes(exo(payload))
+    (root / "short.exo3").write_bytes(exo(payload)[:-2])
+    (root / "invalid.exo3").write_bytes(exo(payload[:17]))
+    (root / "count.exo3").write_bytes(exo(header + names + frames[:-2] + b"\1\0" + floats))
+    (root / "ref.exo3").write_bytes(exo(header + names + struct.pack("<II", 3, 0) + frames[8:] + floats))
+    (root / "size.exo3").write_bytes(exo(payload)[:8] + b"\xff" * 4)
+    large = struct.pack("<HHHIIHH", 0, 0, 0, 2, 100000, 50000, 50000) + bytes(4000000)
+    (root / "large.exo3").write_bytes(exo(large))
     (root / "marker").write_bytes(b"a")
     (root / "overlay").mkdir()
     (root / "overlay/marker").write_bytes(b"b")
