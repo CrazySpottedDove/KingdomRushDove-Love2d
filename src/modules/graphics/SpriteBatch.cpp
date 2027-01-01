@@ -129,13 +129,15 @@ struct SpriteBatch::MultiTexture
 		{
 			for (int i = first + 1; i < end; i++)
 			{
+				if (!(keys[i] < keys[i - 1]))
+					continue;
 				auto key = keys[i];
 				int j = i;
-				while (j > first && key < keys[j - 1])
+				do
 				{
 					keys[j] = keys[j - 1];
 					--j;
-				}
+				} while (j > first && key < keys[j - 1]);
 				keys[j] = key;
 			}
 			return;
@@ -147,7 +149,19 @@ struct SpriteBatch::MultiTexture
 		if (!(keys[mid] < keys[mid - 1]))
 			return;
 
+		// Disjoint runs in reverse order can be moved as two blocks.
 		auto left = scratch.data();
+		if (keys[end - 1] < keys[first])
+		{
+			std::copy(keys + first, keys + mid, left);
+			auto out = std::copy(keys + mid, keys + end, keys + first);
+			std::copy(left, left + (mid - first), out);
+			return;
+		}
+
+		// Skip the sorted prefix, keeping ties on the left ahead of the right.
+		if (!(keys[mid] < keys[first]))
+			first = (int) (std::upper_bound(keys + first, keys + mid - 1, keys[mid]) - keys);
 		std::copy(keys + first, keys + mid, left);
 		int i = 0, j = mid, out = first;
 		while (i < mid - first && j < end)

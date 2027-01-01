@@ -383,6 +383,26 @@ local function checkInterpolated(textures)
 		end
 	end
 
+	-- Only the first item of the right half crosses. It must follow equal keys.
+	local crossing = math.floor(n / 2) + 1
+	for i = 1, n do
+		local s = states[i-1]
+		s.z, s.sort_y, s.sort_dy, s.draw_order, s.previous = 0, 0, 0, i, 0
+	end
+	for _, after in ipairs({0, 10, crossing - 2}) do
+		states[crossing-1].draw_order = after
+		batch:prepareSprites(0, data, n)
+		for i = 1, n do
+			local rank = i
+			if i == crossing then
+				rank = after + 1
+			elseif i > after and i < crossing then
+				rank = i + 1
+			end
+			assert(select(3, batch:getSpritePosition(i)) == rank)
+		end
+	end
+
 	-- A shared submission can drop, add and reorder entries with equal keys.
 	for i = 1, n do
 		local s = states[i-1]
