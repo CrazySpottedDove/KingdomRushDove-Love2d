@@ -54,6 +54,15 @@ last = last+1
 repeat until gc.step(1)
 assert(select(2, gc.status()) == last+1)
 
+if jit.dovegc then
+    jit.dovestats(true)
+    gc.collect()
+    local before = select(12, jit.dovegc())
+    collectgarbage()
+    assert(select(12, jit.dovegc()) == before, "Idle full GC ran a redundant sweep")
+    jit.dovestats(false)
+end
+
 local function twice()
     collectgarbage()
     collectgarbage()

@@ -10,8 +10,8 @@ index 2daac48..b4b2b76 100644
    luaL_findtable(L, LUA_REGISTRYINDEX, LJ_VMEVENTS_REGKEY, LJ_VMEVENTS_HSIZE);
    if (s) {  /* Attach to given event. */
      const uint8_t *p = (const uint8_t *)strdata(s);
-@@ -274,6 +275,11 @@ LJLIB_CF(jit_dovegc)
-   return 11;
+@@ -276,6 +277,11 @@ LJLIB_CF(jit_dovegc)
+   return 13;
  }
  
 +LJLIB_CF(jit_doveasync)
@@ -438,13 +438,13 @@ index c7d9ae7..9b61dfe 100644
      if (G2GG(g)->dove.enabled) {
        uint64_t start = lj_dove_ticks();
        atomic(g, L);
-@@ -1302,6 +1303,7 @@ void lj_gc_fullgc(lua_State *L)
-   uint64_t start = L2GG(L)->dove.enabled ? lj_dove_ticks() : 0;
+@@ -1316,6 +1317,7 @@ void lj_gc_fullgc(lua_State *L)
+   uint64_t stamp = start;
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
 +  lj_dove_cancel(G2J(g));
    setvmstate(g, GC);
-   if (g->gc.state <= GCSatomic) {  /* Caught somewhere in the middle. */
+   if (g->gc.state == GCSpropagate || g->gc.state == GCSatomic) {
      setmref(g->gc.sweep, &g->gc.root);  /* Sweep everything (preserving it). */
 diff --git a/src/lj_jit.h b/src/lj_jit.h
 index 05a8e9b..9d274b3 100644

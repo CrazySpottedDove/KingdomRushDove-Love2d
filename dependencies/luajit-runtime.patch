@@ -835,8 +835,12 @@ index d9581d2..ab125fd 100644
        g->vmstate = ostate;
        return 1;  /* Finished a GC cycle. */
      }
-@@ -778,7 +1216,7 @@ void lj_gc_fullgc(lua_State *L)
-   if (g->gc.state <= GCSatomic) {  /* Caught somewhere in the middle. */
+@@ -775,10 +1213,10 @@ void lj_gc_fullgc(lua_State *L)
+   global_State *g = G(L);
+   int32_t ostate = g->vmstate;
+   setvmstate(g, GC);
+-  if (g->gc.state <= GCSatomic) {  /* Caught somewhere in the middle. */
++  if (g->gc.state == GCSpropagate || g->gc.state == GCSatomic) {
      setmref(g->gc.sweep, &g->gc.root);  /* Sweep everything (preserving it). */
      setgcrefnull(g->gc.gray);  /* Reset lists from partial propagation. */
 -    setgcrefnull(g->gc.grayagain);
