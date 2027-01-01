@@ -21,6 +21,8 @@
 // LOVE
 #include "FormatHandler.h"
 #include "common/Exception.h"
+#include "data/ByteData.h"
+#include "data/DataView.h"
 
 namespace love
 {
@@ -60,9 +62,23 @@ bool FormatHandler::canParseCompressed(Data* /*data*/)
 	return false;
 }
 
-StrongRef<ByteData> FormatHandler::parseCompressed(Data* /*filedata*/, std::vector<StrongRef<CompressedSlice>>& /*images*/, PixelFormat& /*format*/)
+StrongRef<Data> FormatHandler::parseCompressed(Data* /*filedata*/, std::vector<StrongRef<CompressedSlice>>& /*images*/, PixelFormat& /*format*/, bool /*own*/)
 {
 	throw love::Exception("Compressed image parsing is not implemented for this format backend.");
+}
+
+StrongRef<Data> FormatHandler::compressedPayload(Data *filedata, size_t offset, size_t size, bool own)
+{
+	if (size == 0 || offset > filedata->getSize() || size > filedata->getSize() - offset)
+		throw love::Exception("Invalid compressed image data size.");
+
+	// Only fresh file reads have private storage. Lua Data may be mutable and
+	// must be snapshotted. Avoid keeping unrelated trailing data alive, too.
+	if (own && size == filedata->getSize() - offset)
+		return StrongRef<Data>(new data::DataView(filedata, offset, size), Acquire::NORETAIN);
+
+	const auto *bytes = (const uint8 *) filedata->getData();
+	return StrongRef<Data>(new data::ByteData(bytes + offset, size), Acquire::NORETAIN);
 }
 
 void FormatHandler::freeRawPixels(unsigned char *mem)

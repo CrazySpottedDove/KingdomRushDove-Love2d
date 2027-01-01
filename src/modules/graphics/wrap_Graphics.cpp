@@ -22,6 +22,7 @@
 #include "RenderProfile.h"
 #include "wrap_Graphics.h"
 #include "Texture.h"
+#include "data/ByteData.h"
 #include "image/ImageData.h"
 #include "image/Image.h"
 #include "font/Rasterizer.h"
@@ -755,7 +756,10 @@ getImageData(lua_State *L, int idx, bool allowcompressed, float *dpiscale)
 			parseDPIScale(fdata, dpiscale);
 
 		if (allowcompressed && imagemodule->isCompressed(fdata))
-			luax_catchexcept(L, [&]() { cdata.set(imagemodule->newCompressedData(fdata), Acquire::NORETAIN); });
+		{
+			const bool own = filesystem::luax_cangetfile(L, idx);
+			luax_catchexcept(L, [&]() { cdata.set(imagemodule->newCompressedData(fdata, own), Acquire::NORETAIN); });
+		}
 		else
 			luax_catchexcept(L, [&]() { idata.set(imagemodule->newImageData(fdata), Acquire::NORETAIN); });
 	}

@@ -50,7 +50,7 @@ struct ASTCHeader
 
 static PixelFormat convertFormat(uint32 blockX, uint32 blockY, uint32 blockZ)
 {
-	if (blockZ > 1)
+	if (blockZ != 1)
 		return PIXELFORMAT_UNKNOWN;
 
 	if (blockX == 4 && blockY == 4)
@@ -105,7 +105,7 @@ bool ASTCHandler::canParseCompressed(Data *data)
 	return true;
 }
 
-StrongRef<ByteData> ASTCHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format)
+StrongRef<Data> ASTCHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format, bool own)
 {
 	if (!canParseCompressed(filedata))
 		throw love::Exception("Could not decode compressed data (not an .astc file?)");
@@ -125,16 +125,12 @@ StrongRef<ByteData> ASTCHandler::parseCompressed(Data *filedata, std::vector<Str
 	uint32 blocksY = (sizeY + header.blockdimY - 1) / header.blockdimY;
 	uint32 blocksZ = (sizeZ + header.blockdimZ - 1) / header.blockdimZ;
 
-	size_t totalsize = (size_t) blocksX * blocksY * blocksZ * 16;
+	const size_t available = filedata->getSize() - sizeof(header);
+	if (blocksX == 0 || blocksY == 0 || blocksZ == 0 || blocksX > available / 16 / blocksY / blocksZ)
+		throw love::Exception("Could not parse .astc file: invalid image size.");
 
-	if (totalsize + sizeof(header) > filedata->getSize())
-		throw love::Exception("Could not parse .astc file: file is too small.");
-
-	StrongRef<ByteData> memory(new ByteData(totalsize, false), Acquire::NORETAIN);
-
-	// .astc files only store a single mipmap level.
-	memcpy(memory->getData(), (uint8 *) filedata->getData() + sizeof(ASTCHeader), totalsize);
-
+	const size_t totalsize = (size_t) blocksX * blocksY * blocksZ * 16;
+	auto memory = compressedPayload(filedata, sizeof(header), totalsize, own);
 	images.emplace_back(new CompressedSlice(cformat, sizeX, sizeY, memory, 0, totalsize), Acquire::NORETAIN);
 
 	format = cformat;

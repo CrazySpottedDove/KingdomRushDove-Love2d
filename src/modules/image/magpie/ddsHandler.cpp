@@ -242,7 +242,7 @@ bool DDSHandler::canParseCompressed(Data *data)
 	return dds::isCompressedDDS(data->getData(), data->getSize());
 }
 
-StrongRef<ByteData> DDSHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format)
+StrongRef<Data> DDSHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format, bool own)
 {
 	if (!dds::isCompressedDDS(filedata->getData(), filedata->getSize()))
 		throw love::Exception("Could not decode compressed data (not a DDS file?)");
@@ -264,26 +264,17 @@ StrongRef<ByteData> DDSHandler::parseCompressed(Data *filedata, std::vector<Stro
 	if (parser.getMipmapCount() == 0)
 		throw love::Exception("Could not parse compressed data: No readable texture data.");
 
-	// Calculate the size of the block of memory we're returning.
+	// dds::Parser stores consecutive mip levels in file order.
+	const auto *first = parser.getImageData(0)->data;
+	const size_t offset = first - (const uint8 *) filedata->getData();
 	for (size_t i = 0; i < parser.getMipmapCount(); i++)
-	{
-		const dds::Image *img = parser.getImageData(i);
-		dataSize += img->dataSize;
-	}
+		dataSize += parser.getImageData(i)->dataSize;
 
-	StrongRef<ByteData> memory(new ByteData(dataSize, false), Acquire::NORETAIN);
-
+	auto memory = compressedPayload(filedata, offset, dataSize, own);
 	size_t dataOffset = 0;
-
-	// Copy the parsed mipmap levels from the FileData to our CompressedImageData.
 	for (size_t i = 0; i < parser.getMipmapCount(); i++)
 	{
-		// Fetch the data for this mipmap level.
 		const dds::Image *img = parser.getImageData(i);
-
-		// Copy the mipmap image from the FileData to our block of memory.
-		memcpy((uint8 *) memory->getData() + dataOffset, img->data, img->dataSize);
-
 		auto slice = new CompressedSlice(texformat, img->width, img->height, memory, dataOffset, img->dataSize);
 		images.emplace_back(slice, Acquire::NORETAIN);
 

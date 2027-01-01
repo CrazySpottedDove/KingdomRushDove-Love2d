@@ -48,7 +48,7 @@ public:
 
 	static love::Type type;
 
-	CompressedImageData(const std::list<FormatHandler *> &formats, Data *filedata);
+	CompressedImageData(const std::list<FormatHandler *> &formats, Data *filedata, bool own = false);
 	CompressedImageData(const CompressedImageData &c);
 	virtual ~CompressedImageData();
 
@@ -103,7 +103,7 @@ protected:
 	PixelFormat format;
 
 	// Single block of memory containing all of the sub-images.
-	StrongRef<ByteData> memory;
+	StrongRef<Data> memory;
 
 	// Texture info for each mipmap level.
 	std::vector<StrongRef<CompressedSlice>> dataImages;

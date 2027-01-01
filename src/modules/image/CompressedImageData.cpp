@@ -20,6 +20,7 @@
 
 #include "CompressedImageData.h"
 #include "common/Exception.h"
+#include "data/ByteData.h"
 
 namespace love
 {
@@ -28,7 +29,7 @@ namespace image
 
 love::Type CompressedImageData::type("CompressedImageData", &Data::type);
 
-CompressedImageData::CompressedImageData(const std::list<FormatHandler *> &formats, Data *filedata)
+CompressedImageData::CompressedImageData(const std::list<FormatHandler *> &formats, Data *filedata, bool own)
 	: format(PIXELFORMAT_UNKNOWN)
 {
 	FormatHandler *parser = nullptr;
@@ -45,7 +46,7 @@ CompressedImageData::CompressedImageData(const std::list<FormatHandler *> &forma
 	if (parser == nullptr)
 		throw love::Exception("Could not parse compressed data: Unknown format.");
 
-	memory = parser->parseCompressed(filedata, dataImages, format);
+	memory = parser->parseCompressed(filedata, dataImages, format, own);
 
 	if (memory == nullptr)
 		throw love::Exception("Could not parse compressed data.");
@@ -64,7 +65,8 @@ CompressedImageData::CompressedImageData(const std::list<FormatHandler *> &forma
 CompressedImageData::CompressedImageData(const CompressedImageData &c)
 	: format(c.format)
 {
-	memory.set(c.memory->clone(), Acquire::NORETAIN);
+	// A DataView clone would still alias the source file.
+	memory.set(new data::ByteData(c.getData(), c.getSize()), Acquire::NORETAIN);
 
 	for (const auto &i : c.dataImages)
 	{

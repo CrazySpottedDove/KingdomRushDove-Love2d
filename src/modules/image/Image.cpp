@@ -85,9 +85,9 @@ love::image::ImageData *Image::newImageData(int width, int height, PixelFormat f
 	return new ImageData(width, height, format, data, own);
 }
 
-love::image::CompressedImageData *Image::newCompressedData(Data *data)
+love::image::CompressedImageData *Image::newCompressedData(Data *data, bool own)
 {
-	return new CompressedImageData(formatHandlers, data);
+	return new CompressedImageData(formatHandlers, data, own);
 }
 
 bool Image::isCompressed(Data *data)

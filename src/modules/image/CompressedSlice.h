@@ -23,7 +23,6 @@
 // LOVE
 #include "common/int.h"
 #include "common/pixelformat.h"
-#include "data/ByteData.h"
 #include "ImageDataBase.h"
 
 namespace love
@@ -31,15 +30,13 @@ namespace love
 namespace image
 {
 
-using ByteData = love::data::ByteData;
-
 // Compressed image data can have multiple mipmap levels, each represented by a
 // sub-image.
 class CompressedSlice : public ImageDataBase
 {
 public:
 
-	CompressedSlice(PixelFormat format, int width, int height, ByteData *memory, size_t offset, size_t size);
+	CompressedSlice(PixelFormat format, int width, int height, Data *memory, size_t offset, size_t size);
 	CompressedSlice(const CompressedSlice &slice);
 	virtual ~CompressedSlice();
 
@@ -50,7 +47,7 @@ public:
 
 private:
 
-	StrongRef<ByteData> memory;
+	StrongRef<Data> memory;
 	size_t offset;
 	size_t dataSize;
 

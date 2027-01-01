@@ -107,12 +107,13 @@ public:
 	 * @param[out] images The list of sub-images generated. Byte data is a
 	 *             pointer to the returned data.
 	 * @param[out] format The format of the Compressed Data.
+	 * @param[in] own Whether the input buffer may be retained without copying.
 	 *
 	 * @return The single block of memory containing the parsed images.
 	 **/
-	virtual StrongRef<ByteData> parseCompressed(Data *filedata,
+	virtual StrongRef<Data> parseCompressed(Data *filedata,
 	        std::vector<StrongRef<CompressedSlice>> &images,
-	        PixelFormat &format);
+	        PixelFormat &format, bool own);
 
 	/**
 	 * Frees raw pixel memory allocated by the format handler.
@@ -123,6 +124,10 @@ public:
 	 * Frees encoded image memory allocated by the format handler.
 	 **/
 	virtual void freeEncodedImage(unsigned char *mem);
+
+protected:
+
+	static StrongRef<Data> compressedPayload(Data *filedata, size_t offset, size_t size, bool own);
 
 }; // FormatHandler
 

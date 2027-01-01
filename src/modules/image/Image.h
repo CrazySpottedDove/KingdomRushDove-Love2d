@@ -81,9 +81,10 @@ public:
 	/**
 	 * Creates new CompressedImageData from FileData.
 	 * @param data The FileData containing the compressed image data.
+	 * @param own Whether the input was freshly read and can back the slices.
 	 * @return The new CompressedImageData.
 	 **/
-	CompressedImageData *newCompressedData(Data *data);
+	CompressedImageData *newCompressedData(Data *data, bool own = false);
 
 	/**
 	 * Determines whether a FileData is Compressed image data or not.

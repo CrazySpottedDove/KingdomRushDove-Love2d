@@ -475,7 +475,7 @@ bool PVRHandler::canParseCompressed(Data *data)
 	return false;
 }
 
-StrongRef<ByteData> PVRHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format)
+StrongRef<Data> PVRHandler::parseCompressed(Data *filedata, std::vector<StrongRef<CompressedSlice>> &images, PixelFormat &format, bool own)
 {
 	if (!canParseCompressed(filedata))
 		throw love::Exception("Could not decode compressed data (not a PVR file?)");
@@ -516,35 +516,28 @@ StrongRef<ByteData> PVRHandler::parseCompressed(Data *filedata, std::vector<Stro
 	if (cformat == PIXELFORMAT_UNKNOWN)
 		throw love::Exception("Could not parse PVR file: unsupported image format.");
 
+	const size_t fileoffset = sizeof(PVRTexHeaderV3) + header3.metaDataSize;
+	if (header3.numMipmaps > 32 || fileoffset > filedata->getSize())
+		throw love::Exception("Could not parse PVR file: invalid header.");
+
+	// The levels are contiguous even when the header carries metadata.
 	size_t totalsize = 0;
-
-	// Ignore faces and surfaces except the first ones (for now.)
 	for (int i = 0; i < (int) header3.numMipmaps; i++)
-		totalsize += getMipLevelSize(header3, i);
+	{
+		size_t size = getMipLevelSize(header3, i);
+		if (size > filedata->getSize() - fileoffset - totalsize)
+			throw love::Exception("Could not parse PVR file: invalid size calculation.");
+		totalsize += size;
+	}
 
-	size_t fileoffset = sizeof(PVRTexHeaderV3) + header3.metaDataSize;
-
-	// Make sure the file actually holds this much data...
-	if (filedata->getSize() < fileoffset + totalsize)
-		throw love::Exception("Could not parse PVR file: invalid size calculation.");
-
-	;
-	StrongRef<ByteData> memory(new ByteData(totalsize, false), Acquire::NORETAIN);
-
+	auto memory = compressedPayload(filedata, fileoffset, totalsize, own);
 	size_t curoffset = 0;
-	const uint8 *filebytes = (uint8 *) filedata->getData() + fileoffset;
-
 	for (int i = 0; i < (int) header3.numMipmaps; i++)
 	{
 		size_t mipsize = getMipLevelSize(header3, i);
 
-		if (curoffset + mipsize > totalsize)
-			break; // Just in case.
-
 		int width = std::max((int) header3.width >> i, 1);
 		int height = std::max((int) header3.height >> i, 1);
-
-		memcpy((uint8 *) memory->getData() + curoffset, filebytes + curoffset, mipsize);
 
 		auto slice = new CompressedSlice(cformat, width, height, memory, curoffset, mipsize);
 		images.push_back(slice);

@@ -105,11 +105,12 @@ int w_newImageData(lua_State *L)
 
 int w_newCompressedData(lua_State *L)
 {
+	const bool own = filesystem::luax_cangetfile(L, 1);
 	Data *data = love::filesystem::luax_getdata(L, 1);
 
 	CompressedImageData *t = nullptr;
 	luax_catchexcept(L,
-		[&]() { t = instance()->newCompressedData(data); },
+		[&]() { t = instance()->newCompressedData(data, own); },
 		[&](bool) { data->release(); }
 	);
 
