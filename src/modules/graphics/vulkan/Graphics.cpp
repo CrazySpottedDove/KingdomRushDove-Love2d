@@ -34,6 +34,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_log.h>
 
 #include <algorithm>
 #include <vector>
@@ -499,8 +500,6 @@ StrongRef<image::ImageData> Graphics::submitGpuCommands(SubmitMode submitMode)
 	submitInfo.commandBufferCount = static_cast<uint32_t>(submitCommandbuffers.size());
 	submitInfo.pCommandBuffers = submitCommandbuffers.data();
 
-	VkSemaphore signalSemaphores[] = { renderFinishedSemaphores.at(imageIndex) };
-
 	VkFence fence = VK_NULL_HANDLE;
 
 	if (submitMode == SUBMIT_PRESENT)
@@ -508,7 +507,7 @@ StrongRef<image::ImageData> Graphics::submitGpuCommands(SubmitMode submitMode)
 		if (!swapChainImages.empty())
 		{
 			submitInfo.signalSemaphoreCount = 1;
-			submitInfo.pSignalSemaphores = signalSemaphores;
+			submitInfo.pSignalSemaphores = &renderFinishedSemaphores.at(imageIndex);
 		}
 
 		fence = inFlightFences[currentFrame];
@@ -2489,9 +2488,31 @@ void Graphics::createSwapChain(const SwapChainSupportDetails &swapChainSupport)
 
 		swapChain = newSwapChain;
 
-		vkGetSwapchainImagesKHR(device, swapChain, &imageCount, nullptr);
+		if (vkGetSwapchainImagesKHR(device, swapChain, &imageCount, nullptr) != VK_SUCCESS || imageCount == 0)
+			throw love::Exception("Failed to query Vulkan swap chain image count.");
 		swapChainImages.resize(imageCount);
-		vkGetSwapchainImagesKHR(device, swapChain, &imageCount, swapChainImages.data());
+		if (vkGetSwapchainImagesKHR(device, swapChain, &imageCount, swapChainImages.data()) != VK_SUCCESS)
+			throw love::Exception("Failed to get Vulkan swap chain images.");
+
+		// Present waits are indexed by acquired image, not by in-flight frame.
+		// A change of present mode can increase the image count on recreation.
+		if (renderFinishedSemaphores.size() < imageCount)
+		{
+#ifdef LOVE_ANDROID
+			if (!renderFinishedSemaphores.empty())
+				SDL_Log("Vulkan: increasing present semaphores from %zu to %u", renderFinishedSemaphores.size(), imageCount);
+#endif
+			VkSemaphoreCreateInfo info{};
+			info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+			renderFinishedSemaphores.reserve(imageCount);
+			while (renderFinishedSemaphores.size() < imageCount)
+			{
+				VkSemaphore semaphore;
+				if (vkCreateSemaphore(device, &info, nullptr, &semaphore) != VK_SUCCESS)
+					throw love::Exception("Failed to create Vulkan render finished semaphore.");
+				renderFinishedSemaphores.push_back(semaphore);
+			}
+		}
 	}
 	else
 	{
@@ -3865,13 +3886,6 @@ void Graphics::createSyncObjects()
 		if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphores.at(i)) != VK_SUCCESS ||
 			vkCreateFence(device, &fenceInfo, nullptr, &inFlightFences.at(i)) != VK_SUCCESS)
 			throw love::Exception("Failed to create Vulkan synchronization objects for a frame!");
-	}
-
-	renderFinishedSemaphores.resize(swapChainImages.size());
-	for (size_t i = 0; i < swapChainImages.size(); i++)
-	{
-		if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinishedSemaphores.at(i)) != VK_SUCCESS)
-			throw love::Exception("Failed to create image available semaphore");
 	}
 }
 
