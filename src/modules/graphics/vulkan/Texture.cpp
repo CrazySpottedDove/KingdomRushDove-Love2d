@@ -667,6 +667,23 @@ void Texture::generateMipmapsInternal()
 		rootView.startLayer, static_cast<uint32_t>(layerCount));
 }
 
+VkBufferImageCopy Texture::getBufferImageCopy(size_t offset, int rowWidth, int slice, int mipmap, const Rect &rect) const
+{
+	// A volume has a single array layer. The slice selects a Z coordinate
+	// within the mip level, both for uploads and for readbacks.
+	const bool volume = getTextureType() == TEXTURE_VOLUME;
+	VkBufferImageCopy region{};
+	region.bufferOffset = offset;
+	region.bufferRowLength = rowWidth == rect.w ? 0 : rowWidth;
+	region.imageSubresource.aspectMask = imageAspect;
+	region.imageSubresource.mipLevel = mipmap + rootView.startMipmap;
+	region.imageSubresource.baseArrayLayer = volume ? 0 : rootView.startLayer + slice;
+	region.imageSubresource.layerCount = 1;
+	region.imageOffset = {rect.x, rect.y, volume ? slice : 0};
+	region.imageExtent = {static_cast<uint32_t>(rect.w), static_cast<uint32_t>(rect.h), 1};
+	return region;
+}
+
 void Texture::uploadByteData(const void *data, size_t size, int level, int slice, const Rect &r)
 {
 	upload(data, size, level, slice, r, imageData.layout);
@@ -675,38 +692,15 @@ void Texture::uploadByteData(const void *data, size_t size, int level, int slice
 void Texture::upload(const void *data, size_t size, int level, int slice, const Rect &r, VkImageLayout oldLayout)
 {
 	auto staging = vgfx->beginTextureUpload(data, size, oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
-	VkBufferImageCopy region{};
-	region.bufferOffset = 0;
-	region.bufferRowLength = 0;
-	region.bufferImageHeight = 0;
-
-	uint32_t baseLayer = rootView.startLayer;
-	if (getTextureType() != TEXTURE_VOLUME)
-		baseLayer += slice;
-
-	level += rootView.startMipmap;
-
-	region.imageSubresource.aspectMask = imageAspect;
-	region.imageSubresource.mipLevel = level;
-	region.imageSubresource.baseArrayLayer = baseLayer;
-	region.imageSubresource.layerCount = 1;
-
-	region.imageOffset = { r.x, r.y, 0 };
-	region.imageExtent = {
-		static_cast<uint32_t>(r.w),
-		static_cast<uint32_t>(r.h), 1
-	};
-
-	if (getTextureType() == TEXTURE_VOLUME)
-		region.imageOffset.z = slice;
-
+	auto region = getBufferImageCopy(0, 0, slice, level, r);
+	const auto &layers = region.imageSubresource;
 	auto commandBuffer = staging.commands;
 
 	VkImageLayout copyDstLayout = imageData.layout == VK_IMAGE_LAYOUT_GENERAL ? imageData.layout : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
 	Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget,
 		oldLayout, copyDstLayout,
-		level, 1, baseLayer, 1);
+		layers.mipLevel, 1, layers.baseArrayLayer, 1);
 
 	vkCmdCopyBufferToImage(
 		commandBuffer,
@@ -719,7 +713,7 @@ void Texture::upload(const void *data, size_t size, int level, int slice, const 
 
 	Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget,
 		copyDstLayout, imageData.layout,
-		level, 1, baseLayer, 1);
+		layers.mipLevel, 1, layers.baseArrayLayer, 1);
 
 	vgfx->submitTextureUpload(staging);
 }
@@ -728,21 +722,8 @@ void Texture::copyFromBuffer(graphics::Buffer *source, size_t sourceoffset, int 
 {
 	auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
 
-	VkImageSubresourceLayers layers{};
-	layers.aspectMask = imageAspect;
-	layers.mipLevel = mipmap + rootView.startMipmap;
-	layers.baseArrayLayer = slice + rootView.startLayer;
-	layers.layerCount = 1;
-
-	VkBufferImageCopy region{};
-	region.bufferOffset = sourceoffset;
-	region.bufferRowLength = sourcewidth;
-	region.bufferImageHeight = 1;
-	region.imageSubresource = layers;
-	region.imageOffset.x = rect.x;
-	region.imageOffset.y = rect.y;
-	region.imageExtent.width = static_cast<uint32_t>(rect.w);
-	region.imageExtent.height = static_cast<uint32_t>(rect.h);
+	auto region = getBufferImageCopy(sourceoffset, sourcewidth, slice, mipmap, rect);
+	const auto &layers = region.imageSubresource;
 
 	VkImageLayout copyDstLayout = imageData.layout == VK_IMAGE_LAYOUT_GENERAL ? imageData.layout : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 	Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget, imageData.layout, copyDstLayout, layers.mipLevel, 1, layers.baseArrayLayer, 1);
@@ -756,22 +737,8 @@ void Texture::copyToBuffer(graphics::Buffer *dest, int slice, int mipmap, const 
 {
 	auto commandBuffer = vgfx->getCommandBufferForDataTransfer();
 
-	VkImageSubresourceLayers layers{};
-	layers.aspectMask = imageAspect;
-	layers.mipLevel = mipmap + rootView.startMipmap;
-	layers.baseArrayLayer = slice + rootView.startLayer;
-	layers.layerCount = 1;
-
-	VkBufferImageCopy region{};
-	region.bufferOffset = destoffset;
-	region.bufferRowLength = destwidth;
-	region.bufferImageHeight = 0;
-	region.imageSubresource = layers;
-	region.imageOffset.x = rect.x;
-	region.imageOffset.y = rect.y;
-	region.imageExtent.width = static_cast<uint32_t>(rect.w);
-	region.imageExtent.height = static_cast<uint32_t>(rect.h);
-	region.imageExtent.depth = 1;
+	auto region = getBufferImageCopy(destoffset, destwidth, slice, mipmap, rect);
+	const auto &layers = region.imageSubresource;
 
 	VkImageLayout copySrcLayout = imageData.layout == VK_IMAGE_LAYOUT_GENERAL ? imageData.layout : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 	Vulkan::cmdTransitionImageLayout(commandBuffer, imageData.image, format, renderTarget, imageData.layout, copySrcLayout, layers.mipLevel, 1, layers.baseArrayLayer, 1);

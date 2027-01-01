@@ -71,6 +71,32 @@ love.test.graphics.Buffer = function(test)
 end
 
 
+-- A 3D texture slice is a Z offset. An array slice is an array layer.
+love.test.graphics.copyBufferToTexture = function(test)
+  local g = love.graphics
+  if not g.getSupported().copytexturetobuffer then
+    test:skipTest('Copying a non-canvas texture to a buffer is not supported')
+    return
+  end
+
+  local function pixels(value)
+    return love.image.newImageData(8, 8, 'rgba8', string.rep(string.char(value), 8 * 8 * 4))
+  end
+
+  local a, b, c = pixels(40), pixels(80), pixels(120)
+  local buffer = g.newBuffer('uint32', c, {index=true})
+  for _, create in ipairs({g.newArrayTexture, g.newVolumeTexture}) do
+    local tex = create({a, b})
+    test:assertEquals(b:getString(), g.readbackTexture(tex, 2):getString(), 'initial second slice')
+    g.copyBufferToTexture(buffer, tex, 0, 8, 2, 1, 2, 1, 3, 4)
+    local expected = b:clone()
+    expected:paste(c, 2, 1, 0, 0, 3, 4)
+    test:assertEquals(a:getString(), g.readbackTexture(tex, 1):getString(), 'unchanged first slice')
+    test:assertEquals(expected:getString(), g.readbackTexture(tex, 2):getString(), 'partial second slice')
+  end
+end
+
+
 -- Shader Storage GraphicsBuffer (love.graphics.newBuffer)
 -- Separated from the above test so we can skip it when they aren't supported.
 love.test.graphics.ShaderStorageBuffer = function(test)
