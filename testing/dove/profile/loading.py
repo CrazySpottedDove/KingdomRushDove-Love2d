@@ -182,7 +182,7 @@ def run(args):
                 if rows and any(row[k] != rows[0][k] for k in INVARIANTS):
                     raise ValueError("Workload changed. Inspect the JSONL instead of comparing timings.")
                 rows.append(row)
-    for key in ("elapsed", "audio", "image", "uploadTime", "entity", "exo", "fullGC", "cpu", "peakMiB", "map"):
+    for key in ("elapsed", "audio", "image", "uploadTime", "entity", "exo", "gui", "firstDraw", "fullGC", "cpu", "peakMiB", "map"):
         unit = "MiB" if key == "peakMiB" else "ms"
         a, b = [statistics.median(r[key] for r in rows if r["build"] == k) * (1 if unit == "MiB" else 1000)
                 for k in ("old", "new")]

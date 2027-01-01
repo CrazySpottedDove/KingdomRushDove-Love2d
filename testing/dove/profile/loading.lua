@@ -124,6 +124,15 @@ local function startLevel(main, graphics)
 	observeLoad(require("entity_db"), "Load", "entity")
 	observeLoad(require("all.exoskeleton"), "load", "exo")
 	observeGC()
+	-- Install after the scene has required the game, keeping script loading in the timed interval.
+	local queue = main.handler.queue_load_item_named
+	main.handler.queue_load_item_named = function(self, name)
+		queue(self, name)
+		if name == "game" then
+			observeLoad(package.loaded.game_gui, "init", "gui")
+			observeLoad(self.queued_item, "draw", "firstDraw")
+		end
+	end
 	local newImage = graphics.newImage
 	result.uploads, result.bytes, result.uploadTime = 0, 0, 0
 	graphics.newImage = function(data, ...)
@@ -155,6 +164,7 @@ local function record(game)
 	result.elapsed = result.ready - result.begin
 	assert(game.store and game.store.game_gui and game.store.level)
 	assert(result.image and result.audio, "Missing resource queue completion")
+	assert(result.gui and result.firstDraw, "Missing GUI initialization or first draw")
 	assert(result.fullCollections > 0, "The required full collection did not run")
 	local exo = require("all.exoskeleton")
 	result.templates = count(require("entity_db").entities)
