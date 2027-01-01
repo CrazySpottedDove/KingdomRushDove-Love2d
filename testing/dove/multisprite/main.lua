@@ -417,6 +417,37 @@ local function checkInterpolated(textures)
 	assert(batch:drawInterpolated() == 0)
 end
 
+local function checkBufferColors(Command)
+	local ffi = require("ffi")
+	local pixel = love.image.newImageData(1, 1)
+	pixel:setPixel(0, 0, 1, 1, 1, 1)
+	local tex = G.newImage(pixel)
+	local quad = G.newQuad(0, 0, 1, 1, tex)
+	local reference = G.newSpriteBatch(tex, 256)
+	local single = G.newSpriteBatch(tex, 256)
+	local multi = G.newMultiSpriteBatch(256, "stream")
+	local id = multi:registerFrame(tex, quad)
+	assert(single:registerFrame(quad) == id)
+	local data = love.data.newByteData(256 * ffi.sizeof(Command))
+	local cmds = ffi.cast(ffi.typeof("$ *", Command), data:getFFIPointer())
+	ffi.fill(cmds, data:getSize())
+	for i = 0, 255 do
+		local c = cmds[i]
+		c.frame, c.x, c.y, c.sx, c.sy = id, i % 32, math.floor(i / 32), 1, 1
+		-- Exercise exact byte values, truncation on both sides and clamping.
+		c.r, c.g, c.b, c.a = i / 255, (i - 0.25) / 255, (255.75 - i) / 255, (i + 0.5) / 255
+		reference:setColor(c.r, c.g, c.b, c.a)
+		reference:add(quad, c.x, c.y)
+	end
+	single:addBuffer(data, 256)
+	G.push("all")
+	G.setBlendMode("replace", "premultiplied")
+	local expected = render(function() G.draw(reference) end)
+	assert(render(function() G.draw(single) end) == expected, "single-texture command colors changed")
+	assert(render(function() multi:drawBuffer(data, 256) end) == expected, "multi-texture command colors changed")
+	G.pop()
+end
+
 local function checkBuffer(textures, shader)
 	local ffi = require("ffi")
 	local Command = ffi.typeof([[
@@ -427,6 +458,7 @@ local function checkBuffer(textures, shader)
 		}
 	]])
 	assert(ffi.sizeof(Command) == 56)
+	checkBufferColors(Command)
 	local data = love.data.newByteData(#textures * ffi.sizeof(Command))
 	local commands = ffi.cast(ffi.typeof("$ *", Command), data:getFFIPointer())
 	local reference = G.newMultiSpriteBatch(1, "dynamic")

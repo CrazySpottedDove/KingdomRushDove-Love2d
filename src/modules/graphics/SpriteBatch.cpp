@@ -33,6 +33,14 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <type_traits>
+
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define LOVE_SPRITE_SSE2
+#include <emmintrin.h>
+#elif defined(LOVE_SIMD_NEON)
+#include <arm_neon.h>
+#endif
 
 // C
 #include <stddef.h>
@@ -472,8 +480,63 @@ static inline Colorf clampSpriteColor(const Colorf &c)
 	              std::min(std::max(c.a, 0.0f), 1.0f));
 }
 
+#ifdef LOVE_SPRITE_SSE2
+static inline __m128i spriteBytes(const SpriteBatch::SpriteCommand &cmd)
+{
+	auto color = _mm_loadu_ps(&cmd.r);
+	color = _mm_min_ps(_mm_max_ps(color, _mm_setzero_ps()), _mm_set1_ps(1.0f));
+	auto channels = _mm_cvttps_epi32(_mm_mul_ps(color, _mm_set1_ps(255.0f)));
+	auto words = _mm_packs_epi32(channels, channels);
+	return _mm_packus_epi16(words, words);
+}
+#endif
+
+static inline Color32 spriteTint(const SpriteBatch::SpriteCommand &cmd)
+{
+#if defined(LOVE_SPRITE_SSE2) || defined(LOVE_SIMD_NEON)
+	// Match toColor32's truncation, including values between two bytes.
+	static_assert(sizeof(Color32) == 4, "Unexpected sprite color layout.");
+	static_assert(offsetof(SpriteBatch::SpriteCommand, a) == offsetof(SpriteBatch::SpriteCommand, r) + 3 * sizeof(float),
+	              "Sprite color channels must be consecutive.");
+#ifdef LOVE_SPRITE_SSE2
+	auto pixel = _mm_cvtsi128_si32(spriteBytes(cmd));
+#else
+	auto color = vld1q_f32(&cmd.r);
+	color = vminq_f32(vmaxq_f32(color, vdupq_n_f32(0)), vdupq_n_f32(1));
+	auto channels = vcvtq_u32_f32(vmulq_n_f32(color, 255.0f));
+	auto words = vmovn_u32(channels);
+	auto bytes = vmovn_u16(vcombine_u16(words, words));
+	auto pixel = vget_lane_u32(vreinterpret_u32_u8(bytes), 0);
+#endif
+	Color32 tint;
+	memcpy(&tint, &pixel, sizeof(tint));
+	return tint;
+#else
+	return toColor32(clampSpriteColor(Colorf(cmd.r, cmd.g, cmd.b, cmd.a)));
+#endif
+}
+
+#ifdef LOVE_SPRITE_SSE2
+static inline void writeSpriteQuad(XYf_STPf_RGBAub *vertices, const Vector2 *uv, __m128 xy, __m128 slotColor)
+{
+	// Write each column of two 24-byte vertices in three contiguous stores.
+	// [x top u0 v0] [slot color x bottom] [u1 v1 slot color].
+	static_assert(sizeof(XYf_STPf_RGBAub) == 24 && offsetof(XYf_STPf_RGBAub, color) == 20 && sizeof(Vector2) == 8,
+	              "Unexpected sprite vertex layout.");
+	auto left = _mm_loadu_ps(&uv[0].x);
+	auto right = _mm_loadu_ps(&uv[2].x);
+	auto store = [vertices](int offset, __m128 value) { memcpy((uint8 *) vertices + offset, &value, 16); };
+	store(0, _mm_movelh_ps(xy, left));
+	store(16, _mm_shuffle_ps(slotColor, xy, _MM_SHUFFLE(3, 0, 1, 0)));
+	store(32, _mm_shuffle_ps(left, slotColor, _MM_SHUFFLE(1, 0, 3, 2)));
+	store(48, _mm_shuffle_ps(xy, right, _MM_SHUFFLE(1, 0, 1, 2)));
+	store(64, _mm_shuffle_ps(slotColor, xy, _MM_SHUFFLE(3, 2, 1, 0)));
+	store(80, _mm_shuffle_ps(right, slotColor, _MM_SHUFFLE(1, 0, 3, 2)));
+}
+#endif
+
 template <typename Vertex>
-static inline void writeSprite(Vertex *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd)
+static inline void writeSprite(Vertex *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd, float slot = 0)
 {
 	const Vector2 *positions = quad->getVertexPositions();
 	const Vector2 *uv = quad->getVertexTexCoords();
@@ -482,10 +545,21 @@ static inline void writeSprite(Vertex *vertices, Quad *quad, const SpriteBatch::
 	{
 		float left = cmd.x - cmd.ox * cmd.sx;
 		float top = cmd.y - cmd.oy * cmd.sy;
+		float right = left + positions[2].x * cmd.sx;
+		float bottom = top + positions[1].y * cmd.sy;
+#ifdef LOVE_SPRITE_SSE2
+		if constexpr (std::is_same_v<Vertex, XYf_STPf_RGBAub>)
+		{
+			auto xy = _mm_setr_ps(left, top, right, bottom);
+			auto slotColor = _mm_unpacklo_ps(_mm_set_ss(slot), _mm_castsi128_ps(spriteBytes(cmd)));
+			writeSpriteQuad(vertices, uv, xy, slotColor);
+			return;
+		}
+#endif
 		vertices[0].x = vertices[1].x = left;
 		vertices[0].y = vertices[2].y = top;
-		vertices[2].x = vertices[3].x = left + positions[2].x * cmd.sx;
-		vertices[1].y = vertices[3].y = top + positions[1].y * cmd.sy;
+		vertices[2].x = vertices[3].x = right;
+		vertices[1].y = vertices[3].y = bottom;
 	}
 	else
 	{
@@ -493,20 +567,15 @@ static inline void writeSprite(Vertex *vertices, Quad *quad, const SpriteBatch::
 		m.transformXY(vertices, positions, 4);
 	}
 
-	Color32 tint = toColor32(clampSpriteColor(Colorf(cmd.r, cmd.g, cmd.b, cmd.a)));
+	Color32 tint = spriteTint(cmd);
 	for (int j = 0; j < 4; j++)
 	{
 		vertices[j].s = uv[j].x;
 		vertices[j].t = uv[j].y;
 		vertices[j].color = tint;
+		if constexpr (std::is_same_v<Vertex, XYf_STPf_RGBAub>)
+			vertices[j].p = slot;
 	}
-}
-
-static inline void writeSprite(XYf_STPf_RGBAub *vertices, Quad *quad, const SpriteBatch::SpriteCommand &cmd, float slot)
-{
-	writeSprite(vertices, quad, cmd);
-	for (int j = 0; j < 4; j++)
-		vertices[j].p = slot;
 }
 
 void SpriteBatch::addBuffer(const void *data, int count)
