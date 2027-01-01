@@ -1,8 +1,8 @@
 diff --git a/src/lib_jit.c b/src/lib_jit.c
-index 1b74d95..2daac48 100644
+index 1b74d95..a0a02b1 100644
 --- a/src/lib_jit.c
 +++ b/src/lib_jit.c
-@@ -148,6 +148,132 @@ LJLIB_CF(jit_attach)
+@@ -148,6 +148,134 @@ LJLIB_CF(jit_attach)
    return 0;
  }
  
@@ -129,14 +129,16 @@ index 1b74d95..2daac48 100644
 +  lua_pushnumber(L, (lua_Number)p->tables);
 +  lua_pushnumber(L, (lua_Number)p->slots);
 +  lua_pushnumber(L, (lua_Number)p->threads);
-+  return 11;
++  lua_pushnumber(L, (lua_Number)p->presweep);
++  lua_pushinteger(L, G(L)->gc.state);
++  return 13;
 +}
 +
  LJLIB_PUSH(top-5) LJLIB_SET(os)
  LJLIB_PUSH(top-4) LJLIB_SET(arch)
  LJLIB_PUSH(top-3) LJLIB_SET(version_num)
 diff --git a/src/lj_dispatch.h b/src/lj_dispatch.h
-index 9c0e20c..201ecf7 100644
+index b1ccff7..574fcde 100644
 --- a/src/lj_dispatch.h
 +++ b/src/lj_dispatch.h
 @@ -85,6 +85,21 @@ typedef uint16_t HotCount;
@@ -149,7 +151,7 @@ index 9c0e20c..201ecf7 100644
 +  uint64_t steps, atomics, compiled, aborted, flushed, full;
 +  uint64_t trace_limit, mcode_limit, roots, sides, stitches;
 +  uint64_t assembly, publish, flush_ticks, release;
-+  uint64_t phases[6], remark, userdata, tables, slots, threads;
++  uint64_t phases[6], presweep, remark, userdata, tables, slots, threads;
 +  uint64_t visits, scanned, tagged, tagged_slots;
 +  uint64_t pinvisits, pindetached, pinswept, pinstrswept;
 +  uint64_t udchecks, udseparate, weakclear, buckets, chains;
@@ -172,7 +174,7 @@ index 9c0e20c..201ecf7 100644
  
  #define GG_OFS(field)	((int)offsetof(GG_State, field))
 diff --git a/src/lj_gc.c b/src/lj_gc.c
-index ab125fd..c7d9ae7 100644
+index ab125fd..d9060ce 100644
 --- a/src/lj_gc.c
 +++ b/src/lj_gc.c
 @@ -176,6 +176,7 @@ static size_t gc_markpins(global_State *g)
@@ -400,16 +402,44 @@ index ab125fd..c7d9ae7 100644
  /* Ditto, but fix the stack top first. */
  void LJ_FASTCALL lj_gc_step_fixtop(lua_State *L)
  {
-@@ -1210,6 +1299,7 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
+@@ -1207,9 +1296,24 @@ int LJ_FASTCALL lj_gc_step_jit(global_State *g, MSize steps)
+ }
+ #endif
+ 
++/* Sample on phase transitions, including the interrupted cycle's sweep. */
++static void gc_fullstep(lua_State *L, uint64_t *stamp)
++{
++  global_State *g = G(L);
++  int state = g->gc.state;
++  gc_onestep(L);
++  if (*stamp && state != g->gc.state) {
++    uint64_t now = lj_dove_ticks();
++    G2GG(g)->dove.phases[state] += now - *stamp;
++    *stamp = now;
++  }
++}
++
  /* Perform a full GC cycle. */
  void lj_gc_fullgc(lua_State *L)
  {
 +  uint64_t start = L2GG(L)->dove.enabled ? lj_dove_ticks() : 0;
++  uint64_t stamp = start;
    global_State *g = G(L);
    int32_t ostate = g->vmstate;
    setvmstate(g, GC);
-@@ -1230,6 +1320,10 @@ void lj_gc_fullgc(lua_State *L)
-   do { gc_onestep(L); } while (g->gc.state != GCSpause);
+@@ -1222,14 +1326,19 @@ void lj_gc_fullgc(lua_State *L)
+     g->gc.sweepstr = 0;
+   }
+   while (g->gc.state == GCSsweepstring || g->gc.state == GCSsweep)
+-    gc_onestep(L);  /* Finish sweep. */
++    gc_fullstep(L, &stamp);  /* Finish sweep. */
+   lj_assertG(g->gc.state == GCSfinalize || g->gc.state == GCSpause,
+ 	     "bad GC state");
++  if (start) G2GG(g)->dove.presweep += stamp - start;
+   /* Now perform a full GC. */
+   g->gc.state = GCSpause;
+-  do { gc_onestep(L); } while (g->gc.state != GCSpause);
++  do { gc_fullstep(L, &stamp); } while (g->gc.state != GCSpause);
    gc_complete(g);
    g->vmstate = ostate;
 +  if (start) {
@@ -419,7 +449,7 @@ index ab125fd..c7d9ae7 100644
  }
  
  /* -- Write barriers ------------------------------------------------------ */
-@@ -1306,6 +1400,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
+@@ -1306,6 +1415,7 @@ void *lj_mem_realloc(lua_State *L, void *p, GCSize osz, GCSize nsz)
    lj_assertG((nsz == 0) == (p == NULL), "allocf API violation");
    lj_assertG(checkptrGC(p),
  	     "allocated memory address %p outside required range", p);
@@ -427,7 +457,7 @@ index ab125fd..c7d9ae7 100644
    g->gc.total = (g->gc.total - osz) + nsz;
    return p;
  }
-@@ -1319,6 +1414,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
+@@ -1319,6 +1429,7 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, GCSize size)
      lj_err_mem(L);
    lj_assertG(checkptrGC(o),
  	     "allocated memory address %p outside required range", o);
