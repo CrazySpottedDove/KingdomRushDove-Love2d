@@ -22,6 +22,7 @@
 #include "TrueTypeRasterizer.h"
 #include "HarfbuzzShaper.h"
 #include "common/Exception.h"
+#include FT_OUTLINE_H
 
 // C
 #include <math.h>
@@ -61,6 +62,19 @@ TrueTypeRasterizer::TrueTypeRasterizer(FT_Library library, love::Data *data, int
 
 	// Set global metrics
 	FT_Size_Metrics s = face->size->metrics;
+	// One fiftieth of an em in FreeType's 26.6 device pixels.
+	if (settings.bold)
+		boldStrength = (s.y_ppem * 64 + 25) / 50;
+
+	if (settings.ascent > 0 && FT_IS_SCALABLE(face))
+	{
+		// Round in 26.6 pixels as FreeType does, including at fractional DPI.
+		const double em = FT_MulFix(face->units_per_EM, s.y_scale);
+		s.ascender = (FT_Pos) round(settings.ascent * em) + 63;
+		s.descender = (FT_Pos) round(settings.descent * em);
+		s.height = (FT_Pos) round((settings.ascent - settings.descent) * em) + 32;
+	}
+
 	metrics.advance = (int) (s.max_advance >> 6);
 	metrics.ascent  = (int) (s.ascender >> 6);
 	metrics.descent = (int) (s.descender >> 6);
@@ -79,7 +93,6 @@ int TrueTypeRasterizer::getLineHeight() const
 
 int TrueTypeRasterizer::getGlyphSpacing(uint32 glyph) const
 {
-	FT_Glyph ftglyph;
 	FT_Error err = FT_Err_Ok;
 	FT_UInt loadoption = hintingToLoadOption(hinting);
 
@@ -88,11 +101,7 @@ int TrueTypeRasterizer::getGlyphSpacing(uint32 glyph) const
 	if (err != FT_Err_Ok)
 		return 0;
 
-	err = FT_Get_Glyph(face->glyph, &ftglyph);
-	if (err != FT_Err_Ok)
-		return 0;
-
-	return (int)(ftglyph->advance.x >> 16);
+	return (int)(face->glyph->advance.x >> 6);
 }
 
 int TrueTypeRasterizer::getGlyphIndex(uint32 glyph) const
@@ -113,6 +122,14 @@ GlyphData *TrueTypeRasterizer::getGlyphDataForIndex(int index) const
 
 	if (err != FT_Err_Ok)
 		throw love::Exception("TrueType Font glyph error: FT_Load_Glyph failed (0x%x)", err);
+
+	// Thicken only the outline, keeping the original advance and baseline.
+	if (boldStrength > 0 && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+	{
+		FT_Outline &outline = face->glyph->outline;
+		if (FT_Outline_Embolden(&outline, boldStrength) == FT_Err_Ok)
+			FT_Outline_Translate(&outline, -boldStrength / 2, -boldStrength / 2);
+	}
 
 	err = FT_Get_Glyph(face->glyph, &ftglyph);
 

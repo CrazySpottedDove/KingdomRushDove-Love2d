@@ -100,6 +100,24 @@ static TrueTypeRasterizer::Settings luax_checktruetypesettings(lua_State* L, int
 		if (!lua_isnoneornil(L, -1))
 			s.sdf = lua_toboolean(L, -1);
 		lua_pop(L, 1);
+
+		lua_getfield(L, startidx, "bold");
+		s.bold = lua_toboolean(L, -1);
+		lua_pop(L, 1);
+
+		lua_getfield(L, startidx, "lineMetrics");
+		if (!lua_isnil(L, -1))
+		{
+			luaL_checktype(L, -1, LUA_TTABLE);
+			lua_getfield(L, -1, "ascent");
+			lua_getfield(L, -2, "descent");
+			s.ascent = luax_checkfloat(L, -2);
+			s.descent = luax_checkfloat(L, -1);
+			lua_pop(L, 2);
+			if (!(s.ascent > 0 && s.descent <= 0 && s.ascent - s.descent < 512))
+				luaL_error(L, "Invalid lineMetrics: expected positive ascent, non-positive descent and height below 512 em.");
+		}
+		lua_pop(L, 1);
 	}
 
 	return s;

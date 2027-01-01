@@ -50,6 +50,9 @@ public:
 		Hinting hinting = HINTING_NORMAL;
 		OptionalFloat dpiScale;
 		bool sdf = false;
+		bool bold = false;
+		float ascent = 0.0f;
+		float descent = 0.0f;
 	};
 
 	virtual ~TrueTypeRasterizer() {}

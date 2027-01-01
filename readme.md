@@ -106,6 +106,12 @@ end
 
 [进关测试](testing/dove/profile/loading.md)记录了 Windows Vulkan 的测试方法和结果。
 
+## 字体
+
+`love.graphics.newFont(data, size, {hinting = "light", bold = true})` 和 `love.font.newTrueTypeRasterizer` 支持可选的 `bold`。它默认为 `false`。开启后，FreeType 在栅格化轮廓字形时按实际像素字号加粗约 2%，保持字距、基线和行高。位图字形不变。常规和加粗字号可以共用同一份 `FileData`，各自缓存字形。只有实际绘制非空字形才会分配相应的 TrueType 纹理图集。
+
+需要让两种字体共享纵向排版时，可传入 `lineMetrics = {ascent = 2167 / 2048, descent = -536 / 2048}`。两个值以 em 为单位，上伸量为正，下伸量为负或零。创建字体时按实际 DPI 分别取整基线、下伸量和整行高度，保持字形和横向排版不变。省略时沿用字体自身的度量。
+
 ## 多纹理 SpriteBatch
 
 本分支新增 `love.graphics.newMultiSpriteBatch([size], [usage])`，返回普通的 `SpriteBatch` 对象。默认初始容量为 1000 个精灵，默认用法为 `"dynamic"`。容量不足时自动扩容。原有 `newSpriteBatch(texture, ...)` 和数组纹理接口保持原样。

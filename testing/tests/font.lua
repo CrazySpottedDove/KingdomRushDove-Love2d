@@ -124,8 +124,29 @@ end
 
 
 -- love.font.newTrueTypeRasterizer
--- @NOTE this is just basic nil checking, objs have their own test method
 love.test.font.newTrueTypeRasterizer = function(test)
   test:assertObject(love.font.newTrueTypeRasterizer(12, "normal", 1))
   test:assertObject(love.font.newTrueTypeRasterizer('resources/font.ttf', 8, "normal", 1))
+
+  local normal = love.font.newTrueTypeRasterizer(32, {dpiscale = 1})
+  local bold = love.font.newTrueTypeRasterizer(32, {dpiscale = 1, bold = true})
+  local a, b = love.font.newGlyphData(normal, 65), love.font.newGlyphData(bold, 65)
+  test:assertEquals(a:getAdvance(), b:getAdvance(), 'bold preserves advance')
+  test:assertEquals(normal:getHeight(), bold:getHeight(), 'bold preserves line height')
+  test:assertTrue(a:getString() ~= b:getString(), 'bold changes outlines')
+  test:assertEquals(b:getString(), love.font.newGlyphData(bold, 65):getString(), 'bold does not accumulate')
+  test:assertEquals(0, love.font.newGlyphData(bold, 32):getSize(), 'bold space stays empty')
+
+  local metrics = {ascent = 2167 / 2048, descent = -536 / 2048}
+  local calibrated = love.font.newTrueTypeRasterizer(24, {dpiscale = 1, lineMetrics = metrics})
+  local original = love.font.newTrueTypeRasterizer(24, {dpiscale = 1})
+  test:assertEquals(32, calibrated:getHeight(), 'line height rounds the combined span')
+  test:assertEquals(26, calibrated:getAscent(), 'ascent rounds up')
+  test:assertEquals(-7, calibrated:getDescent(), 'descent rounds down')
+  local c, d = love.font.newGlyphData(original, 65), love.font.newGlyphData(calibrated, 65)
+  test:assertEquals(c:getString(), d:getString(), 'line metrics preserve glyph pixels')
+  test:assertEquals(c:getAdvance(), d:getAdvance(), 'line metrics preserve advance')
+  local scaled = love.font.newTrueTypeRasterizer(13, {dpiscale = 1.25, lineMetrics = metrics, bold = true})
+  test:assertEquals(21, scaled:getHeight(), 'line metrics retain fractional pixel size')
+  test:assertEquals(18, scaled:getAscent(), 'fractional ascent')
 end

@@ -73,6 +73,7 @@ private:
 	StrongRef<love::Data> data;
 
 	Hinting hinting;
+	FT_Pos boldStrength = 0;
 
 }; // TrueTypeRasterizer
 

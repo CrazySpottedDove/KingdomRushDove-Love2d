@@ -85,9 +85,15 @@ Font::Font(love::font::Rasterizer *r, const SamplerState &s)
 		textureHeight = nextsize.height;
 	}
 
-	love::font::GlyphData *gd = r->getGlyphData(32); // Space character.
-	pixelFormat = gd->getFormat();
-	gd->release();
+	// TrueTypeRasterizer always emits LA8. Probing a space would initialize
+	// FreeType's autohinter even for a font used only as a fallback.
+	if (r->getDataType() == font::Rasterizer::DATA_TRUETYPE)
+		pixelFormat = PIXELFORMAT_LA8_UNORM;
+	else
+	{
+		StrongRef<font::GlyphData> gd(r->getGlyphData(32), Acquire::NORETAIN);
+		pixelFormat = gd->getFormat();
+	}
 
 	auto gfx = Module::getInstance<Graphics>(Module::M_GRAPHICS);
 	if (pixelFormat == PIXELFORMAT_LA8_UNORM && !gfx->isPixelFormatSupported(pixelFormat, PIXELFORMATUSAGEFLAGS_SAMPLE))
@@ -136,7 +142,9 @@ bool Font::loadVolatile()
 	textureCacheID++;
 	glyphs.clear();
 	textures.clear();
-	createTexture();
+	// Shaping and fallback lookup use the rasterizer, never the atlas.
+	if (shaper->getRasterizers()[0]->getDataType() != font::Rasterizer::DATA_TRUETYPE)
+		createTexture();
 	return true;
 }
 
@@ -245,7 +253,7 @@ const Font::Glyph &Font::addGlyph(love::font::TextShaper::GlyphIndex glyphindex)
 	int w = gd->getWidth();
 	int h = gd->getHeight();
 
-	if (w + TEXTURE_PADDING * 2 < textureWidth && h + TEXTURE_PADDING * 2 < textureHeight)
+	if (!textures.empty() && w + TEXTURE_PADDING * 2 < textureWidth && h + TEXTURE_PADDING * 2 < textureHeight)
 	{
 		if (textureX + w + TEXTURE_PADDING > textureWidth)
 		{
@@ -274,6 +282,8 @@ const Font::Glyph &Font::addGlyph(love::font::TextShaper::GlyphIndex glyphindex)
 	// Don't waste space for empty glyphs.
 	if (w > 0 && h > 0)
 	{
+		if (textures.empty())
+			createTexture();
 		Texture *texture = textures.back();
 		g.texture = texture;
 
