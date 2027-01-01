@@ -4,7 +4,7 @@
 | --- | --- |
 | Android 与 Windows 的 Vulkan 呈现和提交 | [无眠林冢第 15 波](android-vulkan.md) |
 | Windows 启动器、引擎和地图首帧 | [启动分析](startup.md) |
-| Windows 音频、纹理与进关等待 | [无眠林冢加载对照](loading.md) |
+| Windows 音频、纹理与进关等待 | [无眠林冢和本体第 12 关加载对照](loading.md) |
 | 精灵排序、插值、界面和飘字 | [引擎优化记录](engine-iteration.md) |
 | 协程、trace 和编译 | [LuaJIT](luajit.md) |
 | GC、表克隆和模板扫描 | [实体库和回收](scope.md) |

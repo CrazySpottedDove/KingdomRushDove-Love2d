@@ -42,12 +42,22 @@ local function cpu()
 end
 
 local result = {}
+local stock = love.filesystem.getInfo("stock.flag") ~= nil
+
+local function count(t)
+	local n = 0
+	for _ in pairs(t) do n = n + 1 end
+	return n
+end
 
 local function observeQueue(db, key)
 	local done = db.queue_load_done
 	local start
 	db.queue_load_done = function(self, ...)
-		start = start or now()
+		if not start then
+			start = now()
+			result[key .. "Start"] = start - result.begin
+		end
 		local complete = done(self, ...)
 		if complete and not result[key] then
 			result[key] = now() - start
@@ -56,18 +66,64 @@ local function observeQueue(db, key)
 	end
 end
 
+local function observeLoad(db, method, key)
+	local fn = db[method]
+	db[method] = function(...)
+		local start = now()
+		fn(...)
+		result[key] = (result[key] or 0) + (now() - start)
+	end
+end
+
+local function observeGC()
+	local collect = collectgarbage
+	result.fullGC, result.fullCollections = 0, 0
+	collectgarbage = function(...)
+		local mode = ...
+		if mode and mode ~= "collect" then
+			return collect(...)
+		end
+		local before, freq
+		if jit.dovegc then
+			freq = select(11, jit.dovestats(true))
+			before = {jit.dovegc()}
+		end
+		local start = now()
+		local value = collect(...)
+		result.fullGC = result.fullGC + (now() - start)
+		result.fullCollections = result.fullCollections + 1
+		if before then
+			local after = {jit.dovegc()}
+			jit.dovestats(false)
+			for i, key in ipairs({"gcPause", "gcMark", "gcAtomic", "gcStrings", "gcSweep", "gcFinal"}) do
+				result[key] = (result[key] or 0) + (after[i] - before[i]) / freq
+			end
+			if before[12] then
+				result.gcPresweep = (result.gcPresweep or 0) + (after[12] - before[12]) / freq
+				result.gcEntry = before[13]
+			end
+		end
+		return value
+	end
+end
+
 local function startLevel(main, graphics)
 	local pm = require("plugin.plugin_main")
-	local plugin = require("dove_modules.test.handlers.plugin")
-	assert(pm.registry.Sleepless_Barrow, "Enable Sleepless_Barrow first")
+	if stock then
+		assert(next(pm.registry) == nil and #pm.loaded_plugins == 0, "Plugins active in stock test")
+	else
+		assert(pm.registry.Sleepless_Barrow, "Enable Sleepless_Barrow first")
+	end
 	assert(graphics.getRendererInfo() == "Vulkan")
 	result.width, result.height = graphics.getPixelDimensions()
 	result.cpus = love.system.getProcessorCount()
-	result.plugins = 0
-	for _ in pairs(pm.registry) do result.plugins = result.plugins + 1 end
+	result.plugins = count(pm.registry)
 
 	observeQueue(require("lib.klove.image_db"), "image")
 	observeQueue(require("sound_db"), "audio")
+	observeLoad(require("entity_db"), "Load", "entity")
+	observeLoad(require("all.exoskeleton"), "load", "exo")
+	observeGC()
 	local newImage = graphics.newImage
 	result.uploads, result.bytes, result.uploadTime = 0, 0, 0
 	graphics.newImage = function(data, ...)
@@ -84,9 +140,13 @@ local function startLevel(main, graphics)
 	math.randomseed(190071)
 	love.math.setRandomSeed(190071)
 	local handler = {director = main.handler, plugin_main = pm}
+	local enter = stock and require("dove_modules.test.handlers.screen").open_level
+		or require("dove_modules.test.handlers.plugin").open_custom_level
+	local args = stock and {gen_id = "kr1", level_idx = 12, mode = 1, difficulty = 1}
+		or {entry = "Sleepless_Barrow"}
 	result.cpu = cpu()
 	result.begin = now()
-	plugin.open_custom_level(handler, {entry = "Sleepless_Barrow"})
+	enter(handler, args)
 end
 
 local function record(game)
@@ -95,6 +155,17 @@ local function record(game)
 	result.elapsed = result.ready - result.begin
 	assert(game.store and game.store.game_gui and game.store.level)
 	assert(result.image and result.audio, "Missing resource queue completion")
+	assert(result.fullCollections > 0, "The required full collection did not run")
+	local exo = require("all.exoskeleton")
+	result.templates = count(require("entity_db").entities)
+	result.frames = count(require("lib.klove.image_db").db_atlas)
+	result.uses = count(require("sound_db").source_uses)
+	result.exos, result.exoFrames, result.links = count(exo.exos), count(exo.db), 0
+	for _, skeleton in pairs(exo.exos) do
+		for _, animation in ipairs(skeleton.animations) do
+			result.links = result.links + #animation.frames
+		end
+	end
 	result.sources, result.samples = 0, 0
 	for _, pool in pairs(require("sound_db").sources) do
 		local s = pool[1]

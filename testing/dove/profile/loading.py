@@ -1,4 +1,4 @@
-"""Compare two Windows x64 player DLLs loading Sleepless_Barrow on a private desktop."""
+"""Compare two Windows x64 engines and optional script overlays on a private desktop."""
 import argparse
 import ctypes as c
 from ctypes import wintypes as w
@@ -18,7 +18,8 @@ from bench import desktop
 HERE = Path(__file__).resolve().parent
 SETTINGS = {"settings.lua", "must_read.lua", "config.lua", "ui_settings.lua", "criket.lua",
             "plugin_manager_settings.lua", "keyset.lua"}
-INVARIANTS = ("plugins", "width", "height", "cpus", "uploads", "bytes", "sources", "samples")
+INVARIANTS = ("plugins", "width", "height", "cpus", "uploads", "bytes", "sources", "samples",
+              "templates", "frames", "exos", "exoFrames", "links", "uses", "fullCollections")
 
 
 class StartupInfo(c.Structure):
@@ -84,7 +85,7 @@ def launch(root, desk):
     return row
 
 
-def stage(root, game, save, original):
+def stage(root, game, save, original, stock=False):
     for path in (game.parent / "love.exe", *game.parent.glob("*.dll")):
         if path.name.lower() != "love.dll":
             shutil.copyfile(path, root / path.name)
@@ -93,13 +94,24 @@ def stage(root, game, save, original):
     identity = b'"kingdom_rush_dove"'
     if version.count(identity) != 1:
         raise ValueError("Review the save identity in version.lua before running")
-    with zipfile.ZipFile(root / "overlay.love", "w") as z:
-        z.writestr("source.txt", game.as_posix())
-        z.write(HERE / "loading.lua", "krd_loading.lua")
-        z.writestr("version.lua", version.replace(identity, f'"{save.name}"'.encode()))
-        z.writestr("conf.lua", b'require("krd_loading")\n' + (game / "conf.lua").read_bytes())
-        z.writestr("main.lua", (game / "main.lua").read_bytes() + b'\nrequire("krd_loading")(main, G)\n')
-    shutil.copytree(original / "plugins", save / "plugins", ignore=shutil.ignore_patterns(".git", ".cache"))
+    main = (game / "main.lua").read_bytes()
+    launcher = b'local show_launcher = not params.launch_options.skip_settings or shift_down or love.keyboard.isDown("lshift", "rshift")'
+    if main.count(launcher) != 1:
+        raise ValueError("Review the launcher and update settings in main.lua before running")
+    main = main.replace(launcher, b'local show_launcher = false\n\t\tparams.update_enabled = false')
+    files = {
+        "source.txt": game.as_posix().encode(),
+        "krd_loading.lua": (HERE / "loading.lua").read_bytes(),
+        "version.lua": version.replace(identity, f'"{save.name}"'.encode()),
+        "conf.lua": b'require("krd_loading")\n' + (game / "conf.lua").read_bytes(),
+        "main.lua": main + b'\nrequire("krd_loading")(main, G)\n',
+    }
+    if stock:
+        files["stock.flag"] = b"1"
+        (save / "plugins").mkdir()
+        (save / "plugins/plugin_main_config.lua").write_text("return {enabled=false}", encoding="utf-8")
+    else:
+        shutil.copytree(original / "plugins", save / "plugins", ignore=shutil.ignore_patterns(".git", ".cache"))
     seed = root / "seed"
     seed.mkdir()
     for path in original.iterdir():
@@ -107,6 +119,25 @@ def stage(root, game, save, original):
             shutil.copyfile(path, seed / path.name)
         elif path.name.startswith("slot_") and path.is_dir():
             shutil.copytree(path, seed / path.name)
+    return files
+
+
+def overlay(files, scripts, destination):
+    with zipfile.ZipFile(destination, "w") as out:
+        for key, data in files.items():
+            out.writestr(key, data)
+        if scripts:
+            seen = set(files)
+            with zipfile.ZipFile(scripts) as source:
+                for entry in source.infolist():
+                    if entry.is_dir():
+                        continue
+                    name = entry.filename
+                    if (not name.endswith(".lua") or name.lower() in seen or "\\" in name or ":" in name
+                            or any(part in ("", ".", "..") for part in name.split("/"))):
+                        raise ValueError(f"Unexpected, duplicate or reserved script path: {name!r}")
+                    out.writestr(name, source.read(entry))
+                    seen.add(name.lower())
 
 
 def run(args):
@@ -123,7 +154,12 @@ def run(args):
             tempfile.TemporaryDirectory(prefix="dove-play-") as tmp, desktop() as options, \
             args.output.open("x", encoding="utf-8") as out:
         save, root = Path(savedir), Path(tmp)
-        stage(root, args.game.resolve(), save, original)
+        files = stage(root, args.game.resolve(), save, original, args.stock)
+        scripts = {"old": args.old_scripts, "new": args.new_scripts}
+        hashes = {}
+        for label, path in scripts.items():
+            overlay(files, path, root / f"{label}.love")
+            hashes[label] = hashlib.sha256(path.read_bytes()).hexdigest() if path else None
         for i, label in enumerate(order):
             for path in save.iterdir():
                 if path.name != "plugins":
@@ -135,8 +171,10 @@ def run(args):
             for name in ("timing.tsv", "error.log"):
                 (root / name).unlink(missing_ok=True)
             (root / "love.dll").write_bytes(players[label])
+            shutil.copyfile(root / f"{label}.love", root / "overlay.love")
             row = launch(root, options["startupinfo"].lpDesktop)
-            row.update(run=i, build=label, warmup=i < 2, dll=hashlib.sha256(players[label]).hexdigest())
+            row.update(run=i, build=label, warmup=i < 2, dll=hashlib.sha256(players[label]).hexdigest(),
+                       scripts=hashes[label], level="kr1-12" if args.stock else "Sleepless_Barrow")
             print(json.dumps(row, sort_keys=True), file=out, flush=True)
             print(i, label, "warmup" if i < 2 else "scored", round(row["elapsed"] * 1000, 1), "ms",
                   round(row["peakMiB"]), "MiB", flush=True)
@@ -144,11 +182,12 @@ def run(args):
                 if rows and any(row[k] != rows[0][k] for k in INVARIANTS):
                     raise ValueError("Workload changed. Inspect the JSONL instead of comparing timings.")
                 rows.append(row)
-    for key in ("elapsed", "audio", "image", "uploadTime", "cpu", "peakMiB", "map"):
+    for key in ("elapsed", "audio", "image", "uploadTime", "entity", "exo", "fullGC", "cpu", "peakMiB", "map"):
         unit = "MiB" if key == "peakMiB" else "ms"
         a, b = [statistics.median(r[key] for r in rows if r["build"] == k) * (1 if unit == "MiB" else 1000)
                 for k in ("old", "new")]
-        print(f"{key} median {a:.2f} -> {b:.2f} {unit} ({b/a-1:+.1%})")
+        delta = f" ({b/a-1:+.1%})" if a else ""
+        print(f"{key} median {a:.2f} -> {b:.2f} {unit}{delta}")
 
 
 if __name__ == "__main__":
@@ -157,5 +196,8 @@ if __name__ == "__main__":
     parser.add_argument("old", type=Path, help="Baseline love.dll")
     parser.add_argument("new", type=Path, help="Candidate love.dll")
     parser.add_argument("output", type=Path, help="New .jsonl file")
+    parser.add_argument("--old-scripts", type=Path, help="ZIP of baseline Lua files relative to the game root")
+    parser.add_argument("--new-scripts", type=Path, help="ZIP of candidate Lua files relative to the game root")
+    parser.add_argument("--stock", action="store_true", help="Load KR1 level 12 without plugins")
     parser.add_argument("--blocks", type=int, default=4, help="Four timed runs per block")
     run(parser.parse_args())
