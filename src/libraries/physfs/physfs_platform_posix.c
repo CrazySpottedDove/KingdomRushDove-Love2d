@@ -367,14 +367,6 @@ int __PHYSFS_platformStat(const char *fname, PHYSFS_Stat *st, const int follow)
 } /* __PHYSFS_platformStat */
 
 
-typedef struct
-{
-    pthread_mutex_t mutex;
-    pthread_t owner;
-    PHYSFS_uint32 count;
-} PthreadMutex;
-
-
 void *__PHYSFS_platformGetThreadID(void)
 {
     return ( (void *) ((size_t) pthread_self()) );
@@ -383,64 +375,50 @@ void *__PHYSFS_platformGetThreadID(void)
 
 void *__PHYSFS_platformCreateMutex(void)
 {
+    /* The state and error locks are recursive. Tracking the current owner
+       outside the mutex would race with other loader threads. */
+    pthread_mutexattr_t attr;
     int rc;
-    PthreadMutex *m = (PthreadMutex *) allocator.Malloc(sizeof (PthreadMutex));
+    pthread_mutex_t *m = (pthread_mutex_t *) allocator.Malloc(sizeof (*m));
     BAIL_IF(!m, PHYSFS_ERR_OUT_OF_MEMORY, NULL);
-    rc = pthread_mutex_init(&m->mutex, NULL);
+    rc = pthread_mutexattr_init(&attr);
+    if (rc == 0)
+    {
+        rc = pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+        if (rc == 0)
+            rc = pthread_mutex_init(m, &attr);
+        pthread_mutexattr_destroy(&attr);
+    } /* if */
+
     if (rc != 0)
     {
         allocator.Free(m);
         BAIL(PHYSFS_ERR_OS_ERROR, NULL);
     } /* if */
-
-    m->count = 0;
-    m->owner = (pthread_t) 0xDEADBEEF;
-    return ((void *) m);
+    return m;
 } /* __PHYSFS_platformCreateMutex */
 
 
 void __PHYSFS_platformDestroyMutex(void *mutex)
 {
-    PthreadMutex *m = (PthreadMutex *) mutex;
-
-    /* Destroying a locked mutex is a bug, but we'll try to be helpful. */
-    if ((m->owner == pthread_self()) && (m->count > 0))
-        pthread_mutex_unlock(&m->mutex);
-
-    pthread_mutex_destroy(&m->mutex);
-    allocator.Free(m);
+    const int rc = pthread_mutex_destroy((pthread_mutex_t *) mutex);
+    assert(rc == 0);
+    (void) rc;
+    allocator.Free(mutex);
 } /* __PHYSFS_platformDestroyMutex */
 
 
 int __PHYSFS_platformGrabMutex(void *mutex)
 {
-    PthreadMutex *m = (PthreadMutex *) mutex;
-    pthread_t tid = pthread_self();
-    if (m->owner != tid)
-    {
-        if (pthread_mutex_lock(&m->mutex) != 0)
-            return 0;
-        m->owner = tid;
-    } /* if */
-
-    m->count++;
-    return 1;
+    return pthread_mutex_lock((pthread_mutex_t *) mutex) == 0;
 } /* __PHYSFS_platformGrabMutex */
 
 
 void __PHYSFS_platformReleaseMutex(void *mutex)
 {
-    PthreadMutex *m = (PthreadMutex *) mutex;
-    assert(m->owner == pthread_self());  /* catch programming errors. */
-    assert(m->count > 0);  /* catch programming errors. */
-    if (m->owner == pthread_self())
-    {
-        if (--m->count == 0)
-        {
-            m->owner = (pthread_t) 0xDEADBEEF;
-            pthread_mutex_unlock(&m->mutex);
-        } /* if */
-    } /* if */
+    const int rc = pthread_mutex_unlock((pthread_mutex_t *) mutex);
+    assert(rc == 0);
+    (void) rc;
 } /* __PHYSFS_platformReleaseMutex */
 
 #endif  /* PHYSFS_PLATFORM_POSIX */

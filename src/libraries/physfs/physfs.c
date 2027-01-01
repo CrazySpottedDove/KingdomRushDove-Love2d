@@ -88,6 +88,8 @@ static PHYSFS_Archiver **archivers = NULL;
 static PHYSFS_ArchiveInfo **archiveInfo = NULL;
 static volatile size_t numArchivers = 0;
 static size_t longest_root = 0;
+/* Dove: invalidate in-flight native path lookups on any namespace change. */
+static PHYSFS_uint64 searchPathVersion = 0;
 
 /* mutexes ... */
 static void *errorLock = NULL;     /* protects error message list.        */
@@ -1810,6 +1812,7 @@ int PHYSFS_setRoot(const char *archive, const char *subdir)
                     longest_root = i->rootlen;
             } /* else */
 
+            searchPathVersion++;
             break;
         } /* if */
     } /* for */
@@ -1857,6 +1860,7 @@ static int doMount(PHYSFS_Io *io, const char *fname,
         searchPath = dh;
     } /* else */
 
+    searchPathVersion++;
     __PHYSFS_platformReleaseMutex(stateLock);
     return 1;
 } /* doMount */
@@ -1970,6 +1974,7 @@ int PHYSFS_unmount(const char *oldDir)
             else
                 prev->next = next;
 
+            searchPathVersion++;
             BAIL_MUTEX_ERRPASS(stateLock, 1);
         } /* if */
         prev = i;
@@ -2142,13 +2147,20 @@ int PHYSFS_setSaneConfig(const char *organization, const char *appName,
 
 void PHYSFS_permitSymbolicLinks(int allow)
 {
+    if (stateLock) __PHYSFS_platformGrabMutex(stateLock);
     allowSymLinks = allow;
+    searchPathVersion++;
+    if (stateLock) __PHYSFS_platformReleaseMutex(stateLock);
 } /* PHYSFS_permitSymbolicLinks */
 
 
 int PHYSFS_symbolicLinksPermitted(void)
 {
-    return allowSymLinks;
+    int retval;
+    if (stateLock) __PHYSFS_platformGrabMutex(stateLock);
+    retval = allowSymLinks;
+    if (stateLock) __PHYSFS_platformReleaseMutex(stateLock);
+    return retval;
 } /* PHYSFS_symbolicLinksPermitted */
 
 
@@ -2865,17 +2877,57 @@ PHYSFS_File *PHYSFS_openAppend(const char *filename)
 } /* PHYSFS_openAppend */
 
 
+/* Dove: only the built-in directory archiver has a stateless, native
+ * read path. Its opaque data is just a path prefix. Copy it while locked,
+ * so an unmount can free the DirHandle even during a slow OS call. Never
+ * touch the iterator again if the search path changed. In that case retry
+ * once under the lock, including sanitization and any new root prefix.
+ *
+ * Keep archive callbacks, symlink checks and file handle lists serialized.
+ * Called with stateLock held and returns with it held. Returns the lookup
+ * result, or -1 to retry with the normal serialized path. */
+static int lookupNative(DirHandle *dir, const char *name, PHYSFS_Io **io, PHYSFS_Stat *st)
+{
+    int found;
+    const PHYSFS_uint64 version = searchPathVersion;
+    const size_t len = strlen((const char *) dir->opaque) + 1;
+    char *prefix = (char *) __PHYSFS_smallAlloc(len);
+    if (prefix == NULL)
+        return -1;
+    memcpy(prefix, dir->opaque, len);
+
+    __PHYSFS_platformReleaseMutex(stateLock);
+    if (io)
+    {
+        *io = __PHYSFS_Archiver_DIR.openRead(prefix, name);
+        found = (*io != NULL);
+    } /* if */
+    else
+        found = __PHYSFS_Archiver_DIR.stat(prefix, name, st);
+    __PHYSFS_platformGrabMutex(stateLock);
+    __PHYSFS_smallFree(prefix);
+
+    if (version == searchPathVersion)
+        return found;
+    if (io && *io)
+        (*io)->destroy(*io);
+    return -1;
+}
+
+
 PHYSFS_File *PHYSFS_openRead(const char *_fname)
 {
     FileHandle *fh = NULL;
     char *allocated_fname;
     char *fname;
     size_t len;
+    int parallel = 1;
 
     BAIL_IF(!_fname, PHYSFS_ERR_INVALID_ARGUMENT, 0);
 
     __PHYSFS_platformGrabMutex(stateLock);
 
+retry:
     BAIL_IF_MUTEX(!searchPath, PHYSFS_ERR_NOT_FOUND, stateLock, 0);
 
     len = strlen(_fname) + longest_root + 2;
@@ -2893,7 +2945,17 @@ PHYSFS_File *PHYSFS_openRead(const char *_fname)
             char *arcfname = fname;
             if (verifyPath(i, &arcfname, 0))
             {
-                io = i->funcs->openRead(i->opaque, arcfname);
+                if (parallel && allowSymLinks && i->funcs == &__PHYSFS_Archiver_DIR)
+                {
+                    if (lookupNative(i, arcfname, &io, NULL) < 0)
+                    {
+                        __PHYSFS_smallFree(allocated_fname);
+                        parallel = 0;
+                        goto retry;
+                    }
+                }
+                else
+                    io = i->funcs->openRead(i->opaque, arcfname);
                 if (io)
                     break;
             } /* if */
@@ -3256,10 +3318,13 @@ int PHYSFS_stat(const char *_fname, PHYSFS_Stat *stat)
     char *allocated_fname;
     char *fname;
     size_t len;
+    int parallel = 1;
 
     BAIL_IF(!_fname, PHYSFS_ERR_INVALID_ARGUMENT, 0);
     BAIL_IF(!stat, PHYSFS_ERR_INVALID_ARGUMENT, 0);
 
+    __PHYSFS_platformGrabMutex(stateLock);
+retry:
     /* set some sane defaults... */
     stat->filesize = -1;
     stat->modtime = -1;
@@ -3268,7 +3333,6 @@ int PHYSFS_stat(const char *_fname, PHYSFS_Stat *stat)
     stat->filetype = PHYSFS_FILETYPE_OTHER;
     stat->readonly = 1;
 
-    __PHYSFS_platformGrabMutex(stateLock);
     len = strlen(_fname) + longest_root + 2;
     allocated_fname = (char *) __PHYSFS_smallAlloc(len);
     BAIL_IF_MUTEX(!allocated_fname, PHYSFS_ERR_OUT_OF_MEMORY, stateLock, 0);
@@ -3298,7 +3362,19 @@ int PHYSFS_stat(const char *_fname, PHYSFS_Stat *stat)
                 } /* if */
                 else if (verifyPath(i, &arcfname, 0))
                 {
-                    retval = i->funcs->stat(i->opaque, arcfname, stat);
+                    if (parallel && allowSymLinks && i->funcs == &__PHYSFS_Archiver_DIR)
+                    {
+                        retval = lookupNative(i, arcfname, NULL, stat);
+                        if (retval < 0)
+                        {
+                            __PHYSFS_smallFree(allocated_fname);
+                            parallel = 0;
+                            retval = 0;
+                            goto retry;
+                        }
+                    }
+                    else
+                        retval = i->funcs->stat(i->opaque, arcfname, stat);
                     if ((retval) || (currentErrorCode() != PHYSFS_ERR_NOT_FOUND))
                         exists = 1;
                 } /* else if */
